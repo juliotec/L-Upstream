@@ -1579,5 +1579,20 @@
   "A DSU (cemuhook) server on this PC, on its usual port, 26760. Until one sends motion, the controller's own gyroscope.": "Un serveur DSU (cemuhook) sur ce PC, sur son port habituel, 26760. Tant qu'aucun n'envoie de mouvement, le gyroscope de la manette.",
   "The DSU server at the address below.": "Le serveur DSU à l'adresse ci-dessous.",
   "Takes the gyroscope from a DSU (cemuhook) server instead of the controller, with Motion controls on. A controller must still be connected. Linux and Windows.": "Prend le gyroscope d'un serveur DSU (cemuhook) au lieu de la manette, avec les commandes par mouvement activées. Une manette doit toujours être connectée. Linux et Windows.",
-  "The DSU server's IPv4 address, with its port if not 26760: 192.168.1.20 or 192.168.1.20:26760. Only this PC and your own network.": "L'adresse IPv4 du serveur DSU, avec son port s'il n'est pas 26760 : 192.168.1.20 ou 192.168.1.20:26760. Seulement ce PC et votre propre réseau."
+  "The DSU server's IPv4 address, with its port if not 26760: 192.168.1.20 or 192.168.1.20:26760. Only this PC and your own network.": "L'adresse IPv4 du serveur DSU, avec son port s'il n'est pas 26760 : 192.168.1.20 ou 192.168.1.20:26760. Seulement ce PC et votre propre réseau.",
+  "Reticle": "Viseur",
+  "Shape": "Forme",
+  "Size": "Taille",
+  "Colour": "Couleur",
+  "Opacity": "Opacité",
+  "Animation": "Animation",
+  "Dot": "Point",
+  "Ring": "Anneau",
+  "Ring dot": "Anneau et point",
+  "Green": "Vert",
+  "Red": "Rouge",
+  "Blue": "Bleu",
+  "Pink": "Rose",
+  "Spin": "Rotation",
+  "Pulse": "Pulsation"
 }

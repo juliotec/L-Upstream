@@ -1586,5 +1586,20 @@
   "A DSU (cemuhook) server on this PC, on its usual port, 26760. Until one sends motion, the controller's own gyroscope.": "このPCのDSU（cemuhook）サーバー（通常のポート26760）を使います。動きが届くまではコントローラー本体のジャイロを使います。",
   "The DSU server at the address below.": "下のアドレスのDSUサーバーを使います。",
   "Takes the gyroscope from a DSU (cemuhook) server instead of the controller, with Motion controls on. A controller must still be connected. Linux and Windows.": "モーション操作がオンのとき、コントローラーの代わりにDSU（cemuhook）サーバーのジャイロを使います。コントローラーの接続は必要です。LinuxとWindows。",
-  "The DSU server's IPv4 address, with its port if not 26760: 192.168.1.20 or 192.168.1.20:26760. Only this PC and your own network.": "DSUサーバーのIPv4アドレス。ポートが26760でなければ併せて指定します：192.168.1.20 または 192.168.1.20:26760。このPCと自分のネットワーク内のみ。"
+  "The DSU server's IPv4 address, with its port if not 26760: 192.168.1.20 or 192.168.1.20:26760. Only this PC and your own network.": "DSUサーバーのIPv4アドレス。ポートが26760でなければ併せて指定します：192.168.1.20 または 192.168.1.20:26760。このPCと自分のネットワーク内のみ。",
+  "Reticle": "照準マーク",
+  "Shape": "形",
+  "Size": "サイズ",
+  "Colour": "色",
+  "Opacity": "不透明度",
+  "Animation": "アニメーション",
+  "Dot": "点",
+  "Ring": "リング",
+  "Ring dot": "リングと点",
+  "Green": "緑",
+  "Red": "赤",
+  "Blue": "青",
+  "Pink": "ピンク",
+  "Spin": "回転",
+  "Pulse": "脈動"
 }

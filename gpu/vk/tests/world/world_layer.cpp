@@ -94,8 +94,8 @@ TEST_CASE("world_layer") {
         for (const float z : {10.0f, 20.0f}) {
             const float p[3] = {0, 0, -z};
             const wl::V4 c = wl::project(m, p, none);
-            const wl::V4 top = wl::quad_vertex(c, rect, 0, 2.0f, false, m[0], m[5], 1, W, H, &dist, t, uv);    // (0,0): x0, top
-            const wl::V4 bottom = wl::quad_vertex(c, rect, 5, 2.0f, false, m[0], m[5], 1, W, H, &dist, t, uv); // (0,1): x0, bottom
+            const wl::V4 top = wl::quad_vertex(c, rect, 0, 2.0f, false, 0, m[0], m[5], 1, W, H, &dist, t, uv);    // (0,0): x0, top
+            const wl::V4 bottom = wl::quad_vertex(c, rect, 5, 2.0f, false, 0, m[0], m[5], 1, W, H, &dist, t, uv); // (0,1): x0, bottom
             check(top.w == c.w && bottom.w == c.w, "quad_vertex: its corners stay at its point's depth (facing the camera)");
             check(near(dist, z, 1e-4), "quad_vertex: its fragments' distance is its point's");
             h_at[k++] = (top.y / top.w - bottom.y / bottom.w) * H * 0.5;
@@ -108,14 +108,30 @@ TEST_CASE("world_layer") {
         for (const float z : {10.0f, 40.0f}) {
             const float p[3] = {1, 0, -z};
             const wl::V4 c = wl::project(m, p, none);
-            const wl::V4 top = wl::quad_vertex(c, rect, 0, 64.0f, true, m[0], m[5], 1, W, H, &dist, t, uv);
-            const wl::V4 bottom = wl::quad_vertex(c, rect, 5, 64.0f, true, m[0], m[5], 1, W, H, &dist, t, uv);
+            const wl::V4 top = wl::quad_vertex(c, rect, 0, 64.0f, true, 0, m[0], m[5], 1, W, H, &dist, t, uv);
+            const wl::V4 bottom = wl::quad_vertex(c, rect, 5, 64.0f, true, 0, m[0], m[5], 1, W, H, &dist, t, uv);
             check(near((top.y / top.w - bottom.y / bottom.w) * H * 0.5, 64, 1e-3), "quad_vertex: in pixels, 64 px at any distance");
         }
         const float behind[3] = {0, 0, 5};
         const wl::V4 c = wl::project(m, behind, none);
-        const wl::V4 v = wl::quad_vertex(c, rect, 0, 1, false, m[0], m[5], 1, W, H, &dist, t, uv);
+        const wl::V4 v = wl::quad_vertex(c, rect, 0, 1, false, 0, m[0], m[5], 1, W, H, &dist, t, uv);
         check(v.x / v.w > 1.5f, "quad_vertex: a billboard behind the camera is off the picture");
+        // centred on its point and turned: a mark 2 m wide and high, 10 m away
+        const float middle[4] = {-0.5f, -0.5f, 0.5f, 0.5f}, ahead[3] = {1, 2, -10};
+        const wl::V4 on = wl::project(m, ahead, none);
+        const auto corner_m = [&](int k, float turn, double out[2]) {   // (its corner from its point, in metres, y up)
+            const wl::V4 q = wl::quad_vertex(on, middle, k, 2, false, turn, m[0], m[5], 1, W, H, &dist, t, uv);
+            out[0] = (q.x - on.x) / m[0], out[1] = (q.y - on.y) / m[5];
+        };
+        double tl[2], br[2], turned[2], back[2];
+        corner_m(0, 0, tl), corner_m(2, 0, br);
+        check(near(tl[0], -1, 1e-5) && near(tl[1], 1, 1e-5) && near(br[0], 1, 1e-5) && near(br[1], -1, 1e-5),
+              "quad_vertex: a centred billboard has its point in its middle");
+        corner_m(0, 1.5707964f, turned);
+        check(near(turned[0], -1, 1e-5) && near(turned[1], -1, 1e-5),
+              "quad_vertex: turned a quarter left, its top left corner is at the bottom left, as far from the point (a wide picture does not stretch it)");
+        corner_m(0, 6.2831853f, back);
+        check(near(back[0], tl[0], 1e-5) && near(back[1], tl[1], 1e-5), "quad_vertex: a whole turn is none");
     }
 
     // ---- fade, colour ----
@@ -141,6 +157,39 @@ TEST_CASE("world_layer") {
                   wl::occluded_alpha(LSVK_WORLD_OCCLUDE_FADE, true) < 0.34f && wl::occluded_alpha(LSVK_WORLD_OCCLUDE_NONE, true) == 1 &&
                   wl::occluded_alpha(LSVK_WORLD_OCCLUDE_HIDE, false) == 1,
               "occluded_alpha: hide, fade (a third), none");
+        const int well = LSVK_WORLD_OCCLUDE_FADE_WELL;
+        check(!wl::behind_scene(well, 4.3f, 12.5f) && wl::behind_scene(LSVK_WORLD_OCCLUDE_FADE, 4.3f, 12.5f),
+              "fade well: the scene 4.3 m away does not dim a mark at 12.5 m (plain fade does)");
+        check(wl::behind_scene(well, 4.1f, 12.5f) && wl::behind_scene(well, 2, 12.5f) && !wl::behind_scene(well, INFINITY, 12.5f),
+              "fade well: Link 4.1 m away, or his bow nearer, dims a mark at 12.5 m, the sky does not");
+        check(wl::occluded_alpha(well, true) == wl::occluded_alpha(LSVK_WORLD_OCCLUDE_FADE, true) && wl::occluded_alpha(well, false) == 1,
+              "fade well: a third where covered, whole elsewhere, never hidden");
+        // The ground a shot lands on must not dim the reticle's lower edge. The aim's line starts `high` over the feet of Link,
+        // who stands on that ground; the eye is `back` behind that on the line, and the mark `reach` ahead of it. The ground
+        // falls away by `slope` degrees (stairs: the plane of the steps' edges, `tread` above the steps square to it). The
+        // ground's distance at the lower edge, as a share of the mark's:
+        const auto ground = [](double high, double back, double reach, double slope, double tread, double half) {
+            const double level = std::cos(slope * 3.14159265358979 / 180), sine = (high * level + tread) / reach;
+            const double away = back + reach, eye = away * sine - tread;   // (the eye over the plane, square to it)
+            return eye / (eye + half * away * std::sqrt(1 - sine * sine) + tread);
+        };
+        // (services/reticle.rs: 0.072 m wide for each metre away at 100%, Pulse 12% more)
+        const auto half = [](double size) { return 0.072 / 2 * size * 1.12; };
+        struct Who { const char* name; double high, back; };
+        struct Fall { double slope, tread; };
+        double least = 1;
+        for (const Who& who : {Who{"young Link", 1.40, 3.33}, Who{"grown Link", 1.82, 4.14}})   // (measured in the game)
+            for (const double size : {0.5, 1.0, 2.0})
+                for (const double reach : {3.0, 12.0, 22.0})   // (near, the boomerang's point, the bow's and the slingshot's end)
+                    for (const Fall& fall : {Fall{0, 0}, Fall{30, 0}, Fall{45, 0}, Fall{33.7, 0.166}}) {
+                        const double share = ground(who.high, who.back, reach, fall.slope, fall.tread, half(size));
+                        const float away = (float)(who.back + reach);
+                        least = std::fmin(least, share);
+                        CHECK_MESSAGE(!wl::behind_scene(well, (float)share * away, away), who.name, ", size ", size, ", ", reach, " m, slope ", fall.slope,
+                                      ": expected the ground not to dim the mark, seen it at ", share, " of the mark's distance");
+                    }
+        check(near(least, 0.358, 1e-3), "the nearest: young Link, 200%, 22 m, 45 degrees down");
+        check(near(ground(1.40, 3.33, 22, 0, 0, half(2)), 0.442, 1e-3), "level ground, 200%, young Link: nearer than half, so half would dim it");
         int tx, ty;
         wl::scene_texel(1919.5f, 1079.5f, 1920, 1080, 1280, 720, &tx, &ty);
         check(tx == 1279 && ty == 719, "scene_texel: the picture's last pixel is the scene's last texel");
@@ -248,10 +297,10 @@ TEST_CASE("world_layer") {
         for (const float z : {8.0f, 80.0f}) {
             const float p[3] = {1, 2, -z};
             const wl::V4 c = wl::project(m, p, none);
-            const wl::V4 top = wl::quad_vertex(c, q.b, 0, q.a[3], true, m[0], m[5], 1, W, H, &dist, t, uv);
+            const wl::V4 top = wl::quad_vertex(c, q.b, 0, q.a[3], true, 0, m[0], m[5], 1, W, H, &dist, t, uv);
             check(t[0] == uv[0] && t[1] == uv[1], "label: its top left corner samples its cell's top left");
-            const wl::V4 bl = wl::quad_vertex(c, q.b, 5, q.a[3], true, m[0], m[5], 1, W, H, &dist, t, uv);
-            const wl::V4 br = wl::quad_vertex(c, q.b, 2, q.a[3], true, m[0], m[5], 1, W, H, &dist, t, uv);
+            const wl::V4 bl = wl::quad_vertex(c, q.b, 5, q.a[3], true, 0, m[0], m[5], 1, W, H, &dist, t, uv);
+            const wl::V4 br = wl::quad_vertex(c, q.b, 2, q.a[3], true, 0, m[0], m[5], 1, W, H, &dist, t, uv);
             check(near((top.y / top.w - bl.y / bl.w) * H * 0.5, 50, 1e-3), "label: 50 px high at any distance");
             check(near((br.x / br.w - bl.x / bl.w) * W * 0.5, 150, 1e-3), "label: as wide as its label (3:1)");
             check(near(bl.y / bl.w, c.y / c.w, 1e-6) && near((bl.x / bl.w + br.x / br.w) * 0.5, c.x / c.w, 1e-6),

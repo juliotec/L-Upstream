@@ -1586,5 +1586,20 @@
   "A DSU (cemuhook) server on this PC, on its usual port, 26760. Until one sends motion, the controller's own gyroscope.": "這台電腦上的 DSU（cemuhook）伺服器，使用慣用連接埠 26760。收到動作資料之前，使用控制器本身的陀螺儀。",
   "The DSU server at the address below.": "使用下方位址的 DSU 伺服器。",
   "Takes the gyroscope from a DSU (cemuhook) server instead of the controller, with Motion controls on. A controller must still be connected. Linux and Windows.": "開啟體感控制時，陀螺儀資料來自 DSU（cemuhook）伺服器而非控制器。仍需連接控制器。適用於 Linux 和 Windows。",
-  "The DSU server's IPv4 address, with its port if not 26760: 192.168.1.20 or 192.168.1.20:26760. Only this PC and your own network.": "DSU 伺服器的 IPv4 位址，連接埠不是 26760 時一併填寫：192.168.1.20 或 192.168.1.20:26760。僅限這台電腦和你自己的網路。"
+  "The DSU server's IPv4 address, with its port if not 26760: 192.168.1.20 or 192.168.1.20:26760. Only this PC and your own network.": "DSU 伺服器的 IPv4 位址，連接埠不是 26760 時一併填寫：192.168.1.20 或 192.168.1.20:26760。僅限這台電腦和你自己的網路。",
+  "Reticle": "準星",
+  "Shape": "形狀",
+  "Size": "大小",
+  "Colour": "顏色",
+  "Opacity": "不透明度",
+  "Animation": "動畫",
+  "Dot": "圓點",
+  "Ring": "圓環",
+  "Ring dot": "圓環加點",
+  "Green": "綠色",
+  "Red": "紅色",
+  "Blue": "藍色",
+  "Pink": "粉色",
+  "Spin": "旋轉",
+  "Pulse": "脈動"
 }

@@ -506,7 +506,9 @@ mod tests {
         assert_eq!(get("system/detail", "depth_of_field").as_deref(), Some("1"));
         assert!(get("system/shadows", "shadow_resolution").is_some());
         assert!(get("system/graphics", "fullscreen").is_none(), "the player's screen");
-        for key in ["headset", "headset_view", "headset_stereo", "headset_move"] {
+        for key in
+            ["headset", "headset_view", "headset_stereo", "headset_move", "headset_reticle", "headset_reticle_size"]
+        {
             assert!(get("system/graphics", key).is_none(), "{key}: the player's headset");
         }
         assert!(get("system/widescreen", "hud_health_x").is_none(), "the HUD's placement");

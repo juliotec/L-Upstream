@@ -571,6 +571,8 @@ pub fn marker_shapes(markers: &[Marker]) -> Vec<WorldDraw> {
                     background: [0.0, 0.0, 0.0, 0.6],
                     size: 24.0,
                     pixels: true,
+                    centred: false,
+                    turn: 0.0,
                 },
                 ..base.clone()
             });

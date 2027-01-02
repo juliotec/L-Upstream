@@ -37,14 +37,17 @@ enum {
     LSVK_WORLD_ITEMS = 65536,            /* every mod's together: the renderer's quads a frame at most */
     LSVK_WORLD_TEXT = 128,               /* a billboard's text, bytes of UTF-8 */
     LSVK_WORLD_CIRCLE_SEGMENTS = 48,     /* a circle's edges */
-    LSVK_WORLD_IMAGES = 64               /* distinct image files a list names (a mod's at once: ui_images.h MODUI_IMAGES) */
+    LSVK_WORLD_IMAGES = 64,              /* distinct image files a list names (a mod's at once: ui_images.h MODUI_IMAGES) */
+    LSVK_WORLD_MARK_ITEMS = 8            /* the headset's reticle and its count (LSVK_WORLD_OCCLUDE_FADE_WELL), beside all of
+                                             the mods' and never in their count: so is its one image */
 };
 
 /* A primitive's kind */
 enum { LSVK_WORLD_LINE = 1, LSVK_WORLD_QUAD, LSVK_WORLD_TEXT_ITEM };
 /* Where the scene is in front of it (the occlude style, as a World root's LSVK_UI_OCCLUDE_*): hidden there, dimmed there
-   (a debug drawing seen through walls), or never tested */
-enum { LSVK_WORLD_OCCLUDE_HIDE, LSVK_WORLD_OCCLUDE_FADE, LSVK_WORLD_OCCLUDE_NONE };
+   (a debug drawing seen through walls), never tested, or dimmed only where the scene is well in front (the engine's own:
+   the headset's reticle; no mod's shape and no model has it) */
+enum { LSVK_WORLD_OCCLUDE_HIDE, LSVK_WORLD_OCCLUDE_FADE, LSVK_WORLD_OCCLUDE_NONE, LSVK_WORLD_OCCLUDE_FADE_WELL };
 
 /* The limits a shape's numbers are checked against (the host's: an ArgumentError past them) */
 #define LSVK_WORLD_FAR_ORIGIN 100000.0   /* a point's coordinates, metres from the world's origin (camera.c's CAMERA_FAR) */
@@ -62,10 +65,11 @@ typedef struct LsVkWorldItem {
     uint8_t kind;             /* LSVK_WORLD_* */
     uint8_t occlude;          /* LSVK_WORLD_OCCLUDE_* */
     uint8_t pixels;           /* QUAD, TEXT: size is a height on screen (px at 1080 lines), not in metres */
-    uint8_t pad_;
+    uint8_t centred;          /* QUAD, TEXT: its middle is on the point, not its bottom edge's */
     uint32_t color;           /* 0xRRGGBBAA, sRGB: a line's, a square's, a text's letters; an image's tint */
     uint32_t background;      /* TEXT: the box behind its letters, 0xRRGGBBAA; 0 none */
-    float a[3], b[3];         /* LINE: from a to b. QUAD, TEXT: the point it stands on (a; its bottom edge's middle) */
+    float a[3], b[3];         /* LINE: from a to b. QUAD, TEXT: the point it stands on (a; its bottom edge's middle, or its own, `centred`) */
+    float turn;               /* QUAD, TEXT: turned about the point in the picture's plane, radians, left positive */
     float size;               /* LINE: its width, px at 1080 lines. QUAD, TEXT: its height, metres (or px with pixels) */
     float far_m, fade_m;      /* not drawn past far_m along the view, faded out over the fade_m before it */
     uint32_t image;           /* QUAD: an index into the list's images, plus 1; 0: a square of its colour */

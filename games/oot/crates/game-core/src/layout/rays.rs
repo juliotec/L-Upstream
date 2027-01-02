@@ -150,6 +150,43 @@ pub const HITS_READ_MAX: u32 = 1024;
 /// game's every-hit reader the water's layer, 5).
 pub const INFO_LAYER: u64 = 8;
 
+// ---- the point a shot is aimed at (the game's two aim functions: f_82bafa80 the bow's and the slingshot's, f_82bb4c50
+// the boomerang's; each casts a ray, or with a width a ball, with these in the query and its filter)
+
+/// Their filter's preset: 47, its entity layers kept (bits 14 and 15 cleared, [`MASK_CLEARED`]).
+pub const PRESET_WEAPON: u32 = 47;
+/// Their rays' own layer.
+pub const WEAPON_LAYER: u32 = 1;
+/// The own layer of the boomerang's last ray, the one along its flight.
+pub const WEAPON_LAYER_THROWN: u32 = 14;
+/// Their rays' own sub-layer (7), in the layer word's bits 6 to 11.
+pub const WEAPON_SUBLAYER: u32 = 7 << 6;
+/// A u32: which faces of a surface are hit.
+pub const Q_FACES: u64 = 0x84;
+/// [`Q_FACES`]: a surface's front alone.
+pub const FACES_FRONT: u32 = 1;
+/// The flags' bit: a body the ray starts inside is not hit.
+pub const Q_FLAGS_NOT_INSIDE: u8 = 0x80;
+/// The groups passed through, as the shape query's ([`SQ_PASS`]): 8 bytes each from [`Q_GROUP`], their count here (a
+/// query starts with 1, an empty one).
+pub const Q_GROUP_COUNT: u64 = Q_ONE_114;
+/// The shape query's filter: its layer word at +8 ([`SQ_OWN_LAYER`]), its layers at +0x10 ([`SQ_LAYERS`]).
+pub const SQ_FILTER: u64 = 0x120;
+/// The shape query's [`Q_FACES`].
+pub const SQ_FACES: u64 = 0x114;
+/// Their ball's flags.
+pub const SQ_FLAGS_WEAPON: u16 = 0x2c;
+/// Their first ray goes this far back along the line from beside Link's chest, in metres (typed in both functions) ...
+pub const SHOT_BACK: f32 = 0.6;
+/// ... and a hit there puts the start this far in front of it.
+pub const SHOT_OFF_WALL: f32 = 0.1;
+/// Both functions aim this much farther than the range they are given (typed in both).
+pub const SHOT_PAST_RANGE: f32 = 2.0;
+
+const _: () = assert!(
+    SQ_LAYERS - SQ_FILTER == Q_FILTER_MASK - Q_FILTER && SQ_OWN_LAYER - SQ_FILTER == Q_FILTER_LAYER - Q_FILTER,
+    "one filter in both queries"
+);
 const _: () = assert!(Q_FILTER_PTR + 8 <= Q_ONE_90 && Q_FILTER > Q_FLAGS, "the filter's pointer and the filter apart");
 const _: () = assert!(
     Q_HITS == Q_FILTER_PTR + 8 && Q_MODE + 4 == Q_ONE_90,

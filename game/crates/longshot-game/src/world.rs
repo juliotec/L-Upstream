@@ -10,6 +10,7 @@
 
 use core::ffi::c_char;
 use std::ffi::CString;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use api::services::host::{WorldDraw, WorldDrawShape, WorldMesh, WorldSink};
@@ -41,6 +42,10 @@ pub struct GameWorldDraw {
     color: [f32; 4],
     background: [f32; 4],
     pixels: i32,
+    /// A billboard's middle is on its point, not its bottom edge's.
+    centred: i32,
+    /// A billboard's turn about its point in the picture's plane, radians, left positive.
+    turn: f32,
     text: *const c_char,
     image: *const u8,
     image_w: u32,
@@ -227,6 +232,11 @@ struct Lists {
 
 static LISTS: Mutex<Option<Lists>> = Mutex::new(None);
 
+/// Frames the renderer may present none of before its world layer counts as not drawn.
+const QUIET_FRAMES: u32 = 30;
+/// The frames since the renderer last took the list and said that the reticle is drawn when listed.
+static QUIET: AtomicU32 = AtomicU32::new(QUIET_FRAMES);
+
 fn make(generation: u64, shapes: &[WorldDraw]) -> Arc<Published> {
     let held = shapes.to_vec();
     let mut texts = Vec::new();
@@ -268,6 +278,8 @@ fn make(generation: u64, shapes: &[WorldDraw]) -> Arc<Published> {
             color: d.color,
             background: [0.0; 4],
             pixels: 0,
+            centred: 0,
+            turn: 0.0,
             text: core::ptr::null(),
             image: core::ptr::null(),
             image_w: 0,
@@ -280,12 +292,14 @@ fn make(generation: u64, shapes: &[WorldDraw]) -> Arc<Published> {
             WorldDrawShape::Circle { center, radius } => {
                 (g.shape, g.a, g.radius) = (GAME_WORLD_CIRCLE, *center, *radius)
             }
-            WorldDrawShape::Billboard { at, text, image, background, size, pixels } => {
+            WorldDrawShape::Billboard { at, text, image, background, size, pixels, centred, turn } => {
                 g.shape = GAME_WORLD_BILLBOARD;
                 g.a = *at;
                 g.background = *background;
                 g.size = *size;
                 g.pixels = i32::from(*pixels);
+                g.centred = i32::from(*centred);
+                g.turn = *turn;
                 if let Some(t) = text {
                     let c = CString::new(t.replace('\0', "")).unwrap_or_default();
                     g.text = c.as_ptr();
@@ -322,9 +336,12 @@ pub fn publish(shapes: &[WorldDraw]) {
     *g = Some(Lists { current: new, _before: before });
 }
 
-/// The world layer's shapes to draw this frame. Any thread; valid until the generation changes twice.
+/// The world layer's shapes to draw this frame; `drawn` 0: the headset's reticle is not drawn when listed (a picture it
+/// cannot be drawn on, a pipeline that was not made), and the game's own flat mark is to stay. Any thread; valid until the
+/// generation changes twice.
 #[unsafe(no_mangle)]
-pub extern "C" fn game_world_draws() -> *const GameWorldList {
+pub extern "C" fn game_world_draws(drawn: u32) -> *const GameWorldList {
+    QUIET.store(if drawn != 0 { 0 } else { QUIET_FRAMES }, Ordering::Relaxed);
     let mut g = LISTS.lock().unwrap_or_else(PoisonError::into_inner);
     let l = g.get_or_insert_with(|| Lists { current: make(0, &[]), _before: None });
     &raw const l.current.list
@@ -347,6 +364,13 @@ impl WorldSink for Sink {
     fn publish(&self, shapes: &[WorldDraw]) {
         publish(shapes);
     }
+
+    fn drawn(&self) -> bool {
+        let quiet = QUIET.load(Ordering::Relaxed);
+        // (the renderer's store may come between: a frame more or less is no matter)
+        QUIET.store(quiet.saturating_add(1), Ordering::Relaxed);
+        quiet < QUIET_FRAMES
+    }
 }
 
 #[cfg(test)]
@@ -359,12 +383,12 @@ mod tests {
     #[cfg(target_pointer_width = "64")]
     fn a_draw_is_laid_out_as_game_h_says() {
         use core::mem::{offset_of, size_of};
-        assert_eq!(size_of::<GameWorldDraw>(), 128);
+        assert_eq!(size_of::<GameWorldDraw>(), 136);
         assert_eq!(offset_of!(GameWorldDraw, a), 16);
         assert_eq!(offset_of!(GameWorldDraw, color), 60);
         assert_eq!(offset_of!(GameWorldDraw, pixels), 92);
-        assert_eq!(offset_of!(GameWorldDraw, text), 96);
-        assert_eq!(offset_of!(GameWorldDraw, image_id), 120);
+        assert_eq!(offset_of!(GameWorldDraw, text), 104);
+        assert_eq!(offset_of!(GameWorldDraw, image_id), 128);
         assert_eq!(size_of::<GameWorldList>(), 24);
         assert_eq!(size_of::<GameModelPart>(), 84);
         assert_eq!(size_of::<GameModelTexture>(), 24);
@@ -375,6 +399,27 @@ mod tests {
         assert_eq!(offset_of!(GameWorldModel, color), 64);
         assert_eq!(offset_of!(GameWorldModel, occlude), 80);
         assert_eq!(size_of::<GameWorldModelList>(), 24);
+    }
+
+    /// The layer counts as drawn while the renderer takes its list and says it is: not before the first time, no more a
+    /// while after the last, and not while it takes the list and draws none of it.
+    #[test]
+    fn the_layer_is_drawn_while_the_renderer_takes_the_list() {
+        assert!(!Sink.drawn(), "never taken");
+        for _ in 0..3 {
+            game_world_draws(1);
+            assert!((0..QUIET_FRAMES).all(|_| Sink.drawn()), "taken, and the frames after it");
+            assert!(!Sink.drawn() && !Sink.drawn(), "taken no more");
+        }
+        // (taken each frame, and never drawn: the picture's format, a pipeline that failed)
+        game_world_draws(1);
+        assert!(Sink.drawn());
+        for _ in 0..3 {
+            game_world_draws(0);
+            assert!(!Sink.drawn(), "taken, and not drawn");
+        }
+        game_world_draws(1);
+        assert!(Sink.drawn(), "drawn again");
     }
 
     /// A model reaches its own list, its mesh laid out once however many shapes draw it, with its parts' colours,
@@ -432,6 +477,8 @@ mod tests {
                 background: [0.0; 4],
                 size: 0.5,
                 pixels: false,
+                centred: true,
+                turn: 0.5,
             },
             color: [1.0; 4],
             width: 1.0,
@@ -444,6 +491,7 @@ mod tests {
         assert_eq!((d.shape, d.image_id, d.image_w, d.image_h), (GAME_WORLD_BILLBOARD, 42, 2, 3));
         assert_eq!(d.image, rgba.as_ptr(), "the list holds the image's own pixels");
         assert!(d.text.is_null());
+        assert_eq!((d.centred, d.turn), (1, 0.5), "its middle on its point, turned");
     }
 
     #[test]
@@ -467,6 +515,8 @@ mod tests {
                     background: [0.0; 4],
                     size: 1.0,
                     pixels: true,
+                    centred: false,
+                    turn: 0.0,
                 },
                 color: [1.0; 4],
                 width: 1.0,

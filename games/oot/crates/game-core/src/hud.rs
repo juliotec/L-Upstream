@@ -1,7 +1,7 @@
 //! Gameplay HUD element overrides, applied on the game thread during the HUD frame.
 use crate::action_prompt::{self, PromptError};
 use crate::{layout::menus::minimap as map, locations::Location, mem, menus, pause, session, state};
-use game_api::hud::{Direction, Element};
+use game_api::hud::{Direction, Element, ShotMark};
 use game_api::{HudGame, Refused};
 use game_sites::{MainCell, MainThread};
 use guest::{GameFn, call_own_thread};
@@ -218,6 +218,12 @@ impl HudGame for crate::Game {
             pause::hud_frame(main);
         }
         MINIMAP.borrow(main).frame();
+    }
+    fn shot_mark(&self, main: &MainThread, on: bool) -> Option<ShotMark> {
+        crate::shot_mark::frame(main, on)
+    }
+    fn shot_aimed(&self) -> bool {
+        crate::shot_mark::aims()
     }
     fn icon(&self, direction: Direction) -> Option<[f32; 2]> {
         dpad::anchor(direction)

@@ -57,6 +57,7 @@ use crate::layout::actors as layout;
 use crate::layout::attach as bind_layout;
 use crate::locations::Location;
 use crate::mem::{self, Field};
+use crate::rules::Reads;
 
 use crate::lock;
 pub use game_api::actors::{
@@ -242,6 +243,11 @@ pub(crate) fn ptr_at(base: u64, off: u64) -> Option<u64> {
     mem::read_ptr(base, off).filter(|p| p & 7 == 0)
 }
 
+/// [`ptr_at`], read as `reads` says.
+fn ptr_by(base: u64, off: u64, reads: Reads) -> Option<u64> {
+    reads.at(base, off).filter(|p| *p != 0 && p & 7 == 0)
+}
+
 /// [`ptr_at`] of a pointer field.
 pub(crate) fn ptr(base: u64, field: Field<u64>) -> Option<u64> {
     ptr_at(base, field.offset())
@@ -412,32 +418,45 @@ fn ground_of(controller: u64) -> Option<bool> {
 /// The actor's character controller (host/hos_main.c's controller chain), when its class has the function at `at` in
 /// its vtable's `slot`. A build that names no such function has none.
 pub(crate) fn controller_with(actor: u64, slot: u64, at: Location) -> Option<u64> {
+    controller_by(actor, slot, at, Reads::Bounded)
+}
+
+fn controller_by(actor: u64, slot: u64, at: Location, reads: Reads) -> Option<u64> {
     let f = at.addr();
     if f == 0 {
         return None;
     }
-    let mut p = ptr(actor, layout::COMPONENTS)?;
+    let mut p = ptr_by(actor, layout::COMPONENTS.offset(), reads)?;
     for off in layout::CONTROLLER_CHAIN {
-        p = ptr_at(p, off)?;
+        p = ptr_by(p, off, reads)?;
     }
-    let vtable = ptr_at(p, 0)?;
-    (mem::read::<u64>(vtable, slot)? == f).then_some(p)
+    let vtable = ptr_by(p, 0, reads)?;
+    (reads.at::<u64>(vtable, slot)? == f).then_some(p)
 }
 
 /// The character controller of an actor whose class moves it with the game's method (the position change at its
 /// vtable's slot), `None` otherwise (`game_actor_controller`). Bounded reads: any thread.
 #[must_use]
 pub fn controller(actor: u64) -> Option<u64> {
-    controller_with(actor, layout::CCT_CHANGE_POSITION_SLOT, Location::actors_cctChangePosition)
+    change_position_controller(actor, Reads::Bounded)
+}
+
+/// [`controller`], read as `reads` says.
+pub(crate) fn change_position_controller(actor: u64, reads: Reads) -> Option<u64> {
+    controller_by(actor, layout::CCT_CHANGE_POSITION_SLOT, Location::actors_cctChangePosition, reads)
 }
 
 /// The actor's main rigid body (`game_actor_body`). Bounded reads: any thread.
 #[must_use]
 pub fn body(actor: u64) -> Option<u64> {
-    let components = ptr(actor, layout::COMPONENTS)?;
-    let physics = ptr(components, layout::PHYSICS)?;
-    let bodies = ptr(physics, layout::PHYSICS_BODIES)?;
-    ptr(bodies, layout::BODIES_MAIN)
+    body_by(actor, Reads::Bounded)
+}
+
+/// [`body`], read as `reads` says.
+pub(crate) fn body_by(actor: u64, reads: Reads) -> Option<u64> {
+    [layout::COMPONENTS, layout::PHYSICS, layout::PHYSICS_BODIES, layout::BODIES_MAIN]
+        .iter()
+        .try_fold(actor, |at, field| ptr_by(at, field.offset(), reads))
 }
 
 /// The actor's model controller (`game_actor_model`). Bounded reads: any thread.

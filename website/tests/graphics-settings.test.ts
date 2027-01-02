@@ -166,7 +166,8 @@ test('all Display, Graphics and VR rows follow the source sections and preserve 
   // (VR Headset is on Graphics; the rows it shows on the VR tab keep the anchors they had there)
   assert.equal(groups.find(group => group.name === 'More graphics settings').settings.find(setting => setting.name === 'VR Headset').id, 'setting-vr-headset');
   assert.deepEqual(groups.filter(group => group.tab === 'VR').flatMap(group => group.settings).map(setting => setting.id),
-    ['setting-view', 'setting-stereo-3d', 'setting-reset-panel', 'setting-move-direction', 'setting-aim-hand']);
+    ['setting-view', 'setting-stereo-3d', 'setting-reset-panel', 'setting-move-direction', 'setting-aim-hand',
+      'setting-reticle', 'setting-shape', 'setting-size', 'setting-colour', 'setting-opacity', 'setting-animation']);
   assert.equal(groups.find(group => group.name === 'Customize HDR').settings[0].name, 'HDR paper white');
   assert.equal(groups.find(group => group.name === 'Customize HUD Placement').tab, 'Gameplay');
   assert.equal(settings.find(setting => setting.name === 'Output resolution').restart, true);
@@ -288,7 +289,10 @@ test('cards take the menu\'s help, the source restart flag and the table\'s cond
   const settings = readGraphicsSettings(page, menu).flatMap(group => group.settings);
   const find = name => settings.find(setting => setting.name === name);
   assert.equal(find('Profile').summary, 'Tells the game the console is docked or in the hands. The Output resolution sets the picture\'s size in both.');
-  assert(settings.every(setting => setting.summary), 'every card has the menu\'s description');
+  // (the Reticle and its looks say it all with their names and choices: the menu has no help for them. A card needs the menu's
+  //  description, or to be named here)
+  assert.deepEqual(settings.filter(setting => !setting.summary).map(setting => setting.name),
+    ['Reticle', 'Shape', 'Size', 'Colour', 'Opacity', 'Animation'], 'every other card has the menu\'s description');
   assert(!settings.some(setting => /Applies after/.test(setting.summary)));
   assert.deepEqual(settings.filter(setting => setting.restart).map(setting => setting.name),
     ['Aspect ratio', 'Lens of Truth eye', 'Output resolution', 'Custom output size', 'Intel XeLL', 'Profile', 'GPU performance', 'Renderer', 'GPU device', 'VR Headset', 'Stereo 3D', 'Game language', 'Skip title screen', 'Autosaves to keep', 'Speaker layout', 'Button prompts']);

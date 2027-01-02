@@ -414,6 +414,17 @@ rewards.dungeonSmallKey	game/oot
 rewards.dungeonMap	game/oot
 rewards.dungeonCompass	game/oot
 rewards.dungeonBossKey	game/oot
+shots.hookshotAim	game/oot
+player.aimTurn	game/oot
+player.aimTurnOther	game/oot
+player.aimTurnPoint	game/oot
+player.aimPoint	game/oot
+player.aimWaist	game/oot
+player.aimThrow	game/oot
+player.aimThrowOther	game/oot
+player.aimLook	game/oot
+player.aimTerror	game/oot
+player.aimTerrorLine	game/oot
 rules.grappleBounce	game/oot
 rules.grappleAimStart	game/oot
 rules.grappleAimResult	game/oot

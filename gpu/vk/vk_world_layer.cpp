@@ -20,6 +20,9 @@
 // pipeline of the renderer's own (shaders/model.vert, model.frag) with a depth image of the picture's size, cleared each
 // frame, so the models hide each other; each fragment tested against the scene's depth as the shapes' are. Opaque and masked
 // parts first, writing that depth, then blended ones over them, testing it only. Lit by one light from above, not the game's.
+//
+// With a picture for each eye (vk_stereo.h) each pass is recorded for both, one after the other, with the same quads, records and
+// pipelines: the scene's camera moved to the eye, its layer of the picture, and the scene's depth as it sees it (eyes_to_draw).
 #include "vk_world_layer.h"
 
 #include <algorithm>
@@ -32,14 +35,17 @@
 #include <unordered_map>
 #include <vector>
 
+#include "stereo_rules.h"
 #include "vk_draw.h"
 #include "vk_gprof.h"
+#include "vk_stereo.h"
 #include "vk_temporal.h"
 #include "vk_texture.h"
 #include "world_depth.h"
 #include "world_layer.h"
 #include "world_list.h"
 #include "world_models.h"
+#include "world_shown.h"
 
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
 #include "shaders/world_frag_spv.h"
@@ -187,6 +193,9 @@ void any_set(uint8_t bit, bool on) {
 std::atomic<bool> polled{false};   // (a list with a shape was ever taken: until then the poll compares a generation only)
 std::atomic<uint64_t> seen_gen{0};   // (the game side's generation last looked at, until then)
 std::atomic<bool> labels_made{false};   // (a labels' atlas was ever made: the poll lets old ones go from then on)
+world_shown::Shown shown;   // (whether the headset's reticle is drawn when listed: the game's flat one stays where it is not)
+bool marks_listed = false;  // (the list held has it; the poll's thread)
+bool lists_asked = false;   // (the last present asked for a list; the poll's thread)
 
 bool kill_switch() {   // (RX_VK_WORLD=0: no mod's world layer is drawn, for an A/B)
     static const bool off = [] {
@@ -194,6 +203,23 @@ bool kill_switch() {   // (RX_VK_WORLD=0: no mod's world layer is drawn, for an 
         return v && !strcmp(v, "0");
     }();
     return off;
+}
+
+/// Whether the device has the push descriptors the layer is drawn with; said once in the log when it has not.
+bool pushes() {
+    static const bool can = [] {
+        const bool has = dev.push_descriptor && vkCmdPushDescriptorSetKHR;
+        if (!has) logf("vk: mods' world layer: the device has no push descriptors: no mod's world shapes are drawn");
+        return has;
+    }();
+    return can;
+}
+
+/// Whether the layer can be drawn at all: not switched off, a device with push descriptors, and nothing it needs failed to
+/// be made (`cannot`, kept).
+std::atomic<bool> cannot{false};
+bool can_draw() {
+    return !kill_switch() && pushes() && !cannot.load(std::memory_order_relaxed);
 }
 
 void later(State& s, std::function<void()> f) { s.dead.push_back({texture_frame_no(), vk_retirement_value(), std::move(f)}); }
@@ -230,10 +256,7 @@ bool make_shared(State& s) {
     if (s.made) return true;
     if (s.make_failed) return false;
     s.make_failed = true;
-    if (!dev.push_descriptor || !vkCmdPushDescriptorSetKHR) {
-        logf("vk: mods' world layer: the device has no push descriptors: no mod's world shapes are drawn");
-        return false;
-    }
+    if (!pushes()) return false;
     VkDescriptorSetLayoutBinding b[3]{};
     b[0] = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
     b[1] = {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
@@ -472,6 +495,45 @@ const char* not_drawable(State& s, const Texture* t) {
     return nullptr;
 }
 
+/// What the layer is drawn on a picture with
+struct Ready {
+    VkPipeline pipe = VK_NULL_HANDLE;
+    VkImageView target = VK_NULL_HANDLE, depth = VK_NULL_HANDLE;
+};
+
+/// Whether what is drawn on the picture is seen by both eyes: one picture for both, or the right's layer has its view
+bool both_eyes(const Texture* picture, const Ready& on) {
+    return picture->eyes != 2 || stereo::drawn_once() || stereo::right_view(on.target) != on.target;
+}
+
+/// Why the layer cannot be drawn on this picture nor on any like it (said to `shown`), or nullptr and what it is drawn with
+const char* look_at(State& s, const Texture* picture, const Texture* depth, Ready& out) {
+    const char* why = not_drawable(s, picture);
+    if (!why && !make_shared(s)) {
+        why = s.labels_off = "the renderer cannot draw the world layer on this device";   // (World roots: over the picture from now on)
+        cannot.store(true, std::memory_order_relaxed);
+    }
+    if (!why && !(out.pipe = pipeline_for(s, picture->format)))
+        s.labels_off = "the world layer's pipeline was not made", why = "its pipeline was not made";
+    if (!why) {
+        out.target = view_of(s, picture->image, picture->format, VK_IMAGE_ASPECT_COLOR_BIT);
+        out.depth = view_of(s, depth->image, depth->format, VK_IMAGE_ASPECT_DEPTH_BIT);
+        if (!out.target || !out.depth) why = "no view of the picture or of the scene's depth";
+    }
+    if (!why && s.white.failed) why = "its white texture could not be made";
+    if (why) shown.refused();
+    return why;
+}
+
+/// The part in a picture just drawn of the marks (the headset's reticle and its count): their image (null: not up yet), and
+/// the font when they have a count. One that can never be up keeps the game's flat reticle from now on
+void marks_drawn(State& s, const Texture* picture, const Ready& on, const Img* image, bool image_failed, bool font, bool font_failed) {
+    if (image_failed || font_failed) {
+        if (shown.never())
+            logf("vk: mods' world layer: the headset's reticle is not drawn (%s): the game's own stays",
+                 image_failed ? "its picture could not be made" : "there is no font for its count");
+    } else if (image && font && both_eyes(picture, on)) shown.took();
+}
 
 /// The overlays' formats an atlas of labels can be: 8 bits a channel, alpha too (srgb: sampled as linear colour)
 bool labels_format(VkFormat f, bool* srgb) {
@@ -663,11 +725,29 @@ void depth_barrier(VkCommandBuffer cmd, VkImage image) {
     vkCmdPipelineBarrier2(cmd, &di);
 }
 
-/// The list's models drawn into the picture (its view `target`), in a pass of their own with the depth image (made at the
-/// picture's size, made again when it changes), the opaque and masked parts first, then the blended ones; `pc` the world
-/// layer's push constants (kPushBytes). False: nothing was drawn (not made, no mesh up yet)
-bool draw_models(State& s, VkCommandBuffer cmd, const Texture* picture, VkImageView target, VkImageView scene_depth,
-                 const float* pc) {
+/// What a pass is drawn with: the view of the picture it draws into, of the scene's depth it tests, and the shaders' constants
+struct EyeDraw {
+    VkImageView target, depth;
+    float pc[kPushBytes / 4];
+};
+/// The passes to record, and how many: the one given, or for a picture with a layer for each eye (vk_stereo.h) each eye's, its camera
+/// moved as the scene's is (stereo_rules.h). One with no head for a while, or with no view of the right's layer
+uint32_t eyes_to_draw(const Texture* picture, const EyeDraw& one, EyeDraw out[2]) {
+    out[0] = one;
+    if (picture->eyes != 2) return 1;
+    out[1] = one;
+    out[1].target = stereo::right_view(one.target), out[1].depth = stereo::right_view(one.depth);
+    stereo_rules::Places camera;
+    camera.add(0, stereo_rules::Rule::clip);   // (the view-projection, first in pc; pc[20]: the lens's p00)
+    const stereo::Apart apart = stereo::apart();
+    for (int eye = 0; eye < 2; eye++) stereo_rules::move(camera, out[eye].pc, 16, apart.x[eye], one.pc[20]);
+    return stereo::drawn_once() || out[1].target == one.target ? 1 : 2;
+}
+
+/// The list's models drawn into the picture, for each of the `n` eyes in a pass of their own with the depth image (made at the
+/// picture's size, made again when it changes), the opaque and masked parts first, then the blended ones. False: nothing was
+/// drawn (not made, no mesh up yet)
+bool draw_models(State& s, VkCommandBuffer cmd, const Texture* picture, const EyeDraw* eyes, uint32_t n) {
     const uint32_t w = picture->width, h = picture->height;
     const VkPipeline opaque = model_pipeline_for(s, picture->format, true), blended = model_pipeline_for(s, picture->format, false);
     if (!opaque || !blended) return false;
@@ -756,105 +836,107 @@ bool draw_models(State& s, VkCommandBuffer cmd, const Texture* picture, VkImageV
         s.models_drew_once = true, logf("vk: mods' world layer: models drawn (%zu models, %zu parts, %llu triangles; depth %s, %ux%u)",
                                         s.mlist.items.size(), s.mdraws.size(), (unsigned long long)s.mlist.triangles,
                                         s.depth_format == VK_FORMAT_D32_SFLOAT ? "D32F" : "D16", w, h);
-    depth_barrier(cmd, s.depth.image);
-    VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-    ca.imageView = target, ca.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-    ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    VkRenderingAttachmentInfo da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-    da.imageView = s.depth.view, da.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-    da.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, da.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    da.clearValue.depthStencil = {1.0f, 0};
-    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
-    ri.renderArea = {{0, 0}, {w, h}}, ri.layerCount = 1, ri.colorAttachmentCount = 1, ri.pColorAttachments = &ca;
-    ri.pDepthAttachment = &da;
-    vkCmdBeginRendering(cmd, &ri);
-    const VkViewport viewport{0, (float)h, (float)w, -(float)h, 0.0f, 1.0f};   // (upside down, as the shapes')
-    const VkRect2D scissor{{0, 0}, {w, h}};
-    vkCmdSetViewport(cmd, 0, 1, &viewport);
-    vkCmdSetScissor(cmd, 0, 1, &scissor);
-    vkCmdPushConstants(cmd, s.mlayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushBytes, pc);
-    float eye[3] = {0, 0, 0};   // (the camera's place: the shiny parts' highlights and reflection)
-    wl::eye_of(pc, eye);
-    vkCmdPushConstants(cmd, s.mlayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, kPushBytes + 4, sizeof eye, eye);
-    const VkDescriptorImageInfo di{s.point, scene_depth, VK_IMAGE_LAYOUT_GENERAL};
-    const VkDescriptorBufferInfo dbi{draws.buffer, draws.offset, draw_bytes};
-    for (int pass = 0; pass < 2; pass++) {
-        if (items[pass].empty()) continue;
-        // (RX_VK_PASS_TIMING: each kind of part by itself, the frame's spans of the world layer next to them)
-        // (RX_VK_WORLD_DRAW_TIMING=1: each draw its own span instead, named by its part, a probe)
-        static const bool each = getenv("RX_VK_WORLD_DRAW_TIMING") && atoi(getenv("RX_VK_WORLD_DRAW_TIMING")) != 0;
-        GprofSpan span(each ? VK_NULL_HANDLE : cmd, pass == 0 ? "mods' world layer: the models' opaque and masked parts"
-                                                            : "mods' world layer: the models' blended parts");
-        span.items = 0;
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pass == 0 ? opaque : blended);
-        // (the parts by their mesh and textures, their descriptors pushed only when those change: each push of new
-        // textures cost the GPU some 20 us whatever the part's size (RX_VK_PASS_TIMING: 5.4 ms a frame for 240 draws,
-        // as much at 1280x720 as at 2560x1440). The opaque and masked parts by number (their depth sorts
-        // them; the same order each time); the blended ones kept as they come)
-        const auto tex_of = [&](const Item& it, int k) -> VkImageView {   // (k -1: the base colour, else a map)
-            const GpuMesh& g = *it.g;
-            const int32_t m = k < 0 ? it.part->texture : it.part->maps[k];
-            return m >= 0 && (size_t)m < g.tex.size() && g.tex[(size_t)m].ready ? g.tex[(size_t)m].view : s.white.view;
-        };
-        const auto same = [&](const Item& a, const Item& b) {
-            if (a.g != b.g) return false;
-            for (int k = -1; k < 4; k++)
-                if (tex_of(a, k) != tex_of(b, k)) return false;
-            return true;
-        };
-        if (pass == 0)
-            std::stable_sort(items[0].begin(), items[0].end(), [&](const Item& a, const Item& b) {
-                return world_models::before(a.mesh, *a.part, b.mesh, *b.part);
-            });
-        const Item* pushed = nullptr;
-        for (const Item& it : items[pass]) {
-            const GpuMesh& g = *it.g;
-            if (!pushed || !same(*pushed, it)) {
-                pushed = &it;
-                const Img* t = it.part->texture >= 0 && (size_t)it.part->texture < g.tex.size() && g.tex[(size_t)it.part->texture].ready
-                                   ? &g.tex[(size_t)it.part->texture]
-                                   : &s.white;
-                const VkDescriptorBufferInfo vbi{g.buffer, 0, g.vertex_bytes};
-                const VkDescriptorImageInfo ti{s.repeat, t->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-                VkDescriptorImageInfo mi[4];
-                for (int k = 0; k < 4; k++) {
-                    const int32_t m = it.part->maps[k];
-                    const Img* x = m >= 0 && (size_t)m < g.tex.size() && g.tex[(size_t)m].ready ? &g.tex[(size_t)m] : &s.white;
-                    mi[k] = {s.repeat, x->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    // (the opaque and masked parts by number: their depth sorts them, and the order is the same each time. The blended ones
+    // kept as they come)
+    std::stable_sort(items[0].begin(), items[0].end(), [&](const Item& a, const Item& b) {
+        return world_models::before(a.mesh, *a.part, b.mesh, *b.part);
+    });
+    for (uint32_t eye = 0; eye < n; eye++) {
+        depth_barrier(cmd, s.depth.image);
+        VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        ca.imageView = eyes[eye].target, ca.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingAttachmentInfo da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        da.imageView = s.depth.view, da.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        da.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, da.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        da.clearValue.depthStencil = {1.0f, 0};
+        VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        ri.renderArea = {{0, 0}, {w, h}}, ri.layerCount = 1, ri.colorAttachmentCount = 1, ri.pColorAttachments = &ca;
+        ri.pDepthAttachment = &da;
+        vkCmdBeginRendering(cmd, &ri);
+        const VkViewport viewport{0, (float)h, (float)w, -(float)h, 0.0f, 1.0f};   // (upside down, as the shapes')
+        const VkRect2D scissor{{0, 0}, {w, h}};
+        vkCmdSetViewport(cmd, 0, 1, &viewport);
+        vkCmdSetScissor(cmd, 0, 1, &scissor);
+        vkCmdPushConstants(cmd, s.mlayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushBytes, eyes[eye].pc);
+        float place[3] = {0, 0, 0};   // (the camera's place: the shiny parts' highlights and reflection)
+        wl::eye_of(eyes[eye].pc, place);
+        vkCmdPushConstants(cmd, s.mlayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, kPushBytes + 4, sizeof place, place);
+        const VkDescriptorImageInfo di{s.point, eyes[eye].depth, VK_IMAGE_LAYOUT_GENERAL};
+        const VkDescriptorBufferInfo dbi{draws.buffer, draws.offset, draw_bytes};
+        for (int pass = 0; pass < 2; pass++) {
+            if (items[pass].empty()) continue;
+            // (RX_VK_PASS_TIMING: each kind of part by itself, the frame's spans of the world layer next to them)
+            // (RX_VK_WORLD_DRAW_TIMING=1: each draw its own span instead, named by its part, a probe)
+            static const bool each = getenv("RX_VK_WORLD_DRAW_TIMING") && atoi(getenv("RX_VK_WORLD_DRAW_TIMING")) != 0;
+            GprofSpan span(each ? VK_NULL_HANDLE : cmd, pass == 0 ? "mods' world layer: the models' opaque and masked parts"
+                                                                : "mods' world layer: the models' blended parts");
+            span.items = 0;
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pass == 0 ? opaque : blended);
+            // (the parts by their mesh and textures, their descriptors pushed only when those change: each push of new
+            // textures cost the GPU some 20 us whatever the part's size (RX_VK_PASS_TIMING: 5.4 ms a frame for 240 draws,
+            // as much at 1280x720 as at 2560x1440))
+            const auto tex_of = [&](const Item& it, int k) -> VkImageView {   // (k -1: the base colour, else a map)
+                const GpuMesh& g = *it.g;
+                const int32_t m = k < 0 ? it.part->texture : it.part->maps[k];
+                return m >= 0 && (size_t)m < g.tex.size() && g.tex[(size_t)m].ready ? g.tex[(size_t)m].view : s.white.view;
+            };
+            const auto same = [&](const Item& a, const Item& b) {
+                if (a.g != b.g) return false;
+                for (int k = -1; k < 4; k++)
+                    if (tex_of(a, k) != tex_of(b, k)) return false;
+                return true;
+            };
+            const Item* pushed = nullptr;
+            for (const Item& it : items[pass]) {
+                const GpuMesh& g = *it.g;
+                if (!pushed || !same(*pushed, it)) {
+                    pushed = &it;
+                    const Img* t = it.part->texture >= 0 && (size_t)it.part->texture < g.tex.size() && g.tex[(size_t)it.part->texture].ready
+                                       ? &g.tex[(size_t)it.part->texture]
+                                       : &s.white;
+                    const VkDescriptorBufferInfo vbi{g.buffer, 0, g.vertex_bytes};
+                    const VkDescriptorImageInfo ti{s.repeat, t->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+                    VkDescriptorImageInfo mi[4];
+                    for (int k = 0; k < 4; k++) {
+                        const int32_t m = it.part->maps[k];
+                        const Img* x = m >= 0 && (size_t)m < g.tex.size() && g.tex[(size_t)m].ready ? &g.tex[(size_t)m] : &s.white;
+                        mi[k] = {s.repeat, x->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+                    }
+                    VkWriteDescriptorSet wr[8];
+                    for (VkWriteDescriptorSet& w : wr) w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                    for (int k = 0; k < 4; k++) {
+                        wr[4 + k].dstBinding = (uint32_t)(4 + k), wr[4 + k].descriptorCount = 1;
+                        wr[4 + k].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, wr[4 + k].pImageInfo = &mi[k];
+                    }
+                    wr[0].dstBinding = 0, wr[0].descriptorCount = 1, wr[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                    wr[0].pBufferInfo = &vbi;
+                    wr[1].dstBinding = 1, wr[1].descriptorCount = 1, wr[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                    wr[1].pImageInfo = &ti;
+                    wr[2].dstBinding = 2, wr[2].descriptorCount = 1, wr[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                    wr[2].pImageInfo = &di;
+                    wr[3].dstBinding = 3, wr[3].descriptorCount = 1, wr[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                    wr[3].pBufferInfo = &dbi;
+                    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.mlayout, 0, 8, wr);
+                    vkCmdBindIndexBuffer(cmd, g.buffer, g.index_offset, VK_INDEX_TYPE_UINT32);
+                    span.items++;   // (the report's items: the pushes)
                 }
-                VkWriteDescriptorSet wr[8];
-                for (VkWriteDescriptorSet& w : wr) w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-                for (int k = 0; k < 4; k++) {
-                    wr[4 + k].dstBinding = (uint32_t)(4 + k), wr[4 + k].descriptorCount = 1;
-                    wr[4 + k].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, wr[4 + k].pImageInfo = &mi[k];
+                vkCmdPushConstants(cmd, s.mlayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, kPushBytes, 4, &it.draw);
+                const bool timed = each && gprof_on() && gprof_begin(cmd);
+                vkCmdDrawIndexed(cmd, it.part->count, 1, it.part->first, 0, 0);
+                if (timed) {
+                    const int32_t ti = it.part->texture;
+                    char label[160];
+                    snprintf(label, sizeof label, "mods' world layer: a part, %u triangles, alpha %u, texture %ux%u, maps %d%d%d%d, draw %u",
+                             it.part->count / 3, it.part->alpha, ti >= 0 && (size_t)ti < g.tex.size() ? g.tex[(size_t)ti].w : 0,
+                             ti >= 0 && (size_t)ti < g.tex.size() ? g.tex[(size_t)ti].h : 0, it.part->maps[0] >= 0,
+                             it.part->maps[1] >= 0, it.part->maps[2] >= 0, it.part->maps[3] >= 0, it.draw);
+                    gprof_end(cmd, label);
                 }
-                wr[0].dstBinding = 0, wr[0].descriptorCount = 1, wr[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-                wr[0].pBufferInfo = &vbi;
-                wr[1].dstBinding = 1, wr[1].descriptorCount = 1, wr[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-                wr[1].pImageInfo = &ti;
-                wr[2].dstBinding = 2, wr[2].descriptorCount = 1, wr[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-                wr[2].pImageInfo = &di;
-                wr[3].dstBinding = 3, wr[3].descriptorCount = 1, wr[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-                wr[3].pBufferInfo = &dbi;
-                vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.mlayout, 0, 8, wr);
-                vkCmdBindIndexBuffer(cmd, g.buffer, g.index_offset, VK_INDEX_TYPE_UINT32);
-                span.items++;   // (the report's items: the pushes)
-            }
-            vkCmdPushConstants(cmd, s.mlayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, kPushBytes, 4, &it.draw);
-            const bool timed = each && gprof_on() && gprof_begin(cmd);
-            vkCmdDrawIndexed(cmd, it.part->count, 1, it.part->first, 0, 0);
-            if (timed) {
-                const int32_t ti = it.part->texture;
-                char label[160];
-                snprintf(label, sizeof label, "mods' world layer: a part, %u triangles, alpha %u, texture %ux%u, maps %d%d%d%d, draw %u",
-                         it.part->count / 3, it.part->alpha, ti >= 0 && (size_t)ti < g.tex.size() ? g.tex[(size_t)ti].w : 0,
-                         ti >= 0 && (size_t)ti < g.tex.size() ? g.tex[(size_t)ti].h : 0, it.part->maps[0] >= 0,
-                         it.part->maps[1] >= 0, it.part->maps[2] >= 0, it.part->maps[3] >= 0, it.draw);
-                gprof_end(cmd, label);
             }
         }
+        vkCmdEndRendering(cmd);
     }
-    vkCmdEndRendering(cmd);
     return true;
 }
 } // namespace
@@ -863,7 +945,12 @@ bool world_layer_any() { return any_on.load(std::memory_order_relaxed) != 0; }
 
 void world_layer_poll() {
     if (!host || !host->game_world_draws) return;
-    const GameWorldList* g = host->game_world_draws();
+    // (taken only where it can be drawn, and the game side told whether the reticle it lists comes to be: by both it knows
+    // whether its own flat mark may go. Once it can be drawn no more, one last ask says so, and the list held is let be)
+    const bool drawn = shown.present(marks_listed), can = can_draw();
+    const GameWorldList* g = can ? host->game_world_draws(drawn) : nullptr;
+    if (!can && lists_asked) host->game_world_draws(false), any_set(kAnyList | kAnyModels, false);
+    lists_asked = can;
     const uint64_t gen = g ? g->generation : 0;
     if (!polled.load(std::memory_order_relaxed) && !labels_made.load(std::memory_order_relaxed)) {
         // (no mod ever drew in the world: the game side's list is its first, empty one)
@@ -882,6 +969,7 @@ void world_layer_poll() {
     // (copied now: the game side's list is valid only until its generation has changed twice)
     world_list::make(g, ++s.serial, s.store, s.list);
     s.held = &s.list.l, s.have = gen;
+    marks_listed = s.list.marks > 0;
     // (the models, published with the shapes: the same generation. The meshes no list names any more: their buffers and
     // textures dropped, later, past the timeline's value now)
     world_models::make(host->game_world_models ? host->game_world_models() : nullptr, s.mstore, s.mlist);
@@ -904,7 +992,7 @@ bool world_labels_atlas(VkFormat format, WorldLabelAtlas* out) {
     std::lock_guard lk(s.mu);
     bool srgb = false;
     const char* why = kill_switch() ? "RX_VK_WORLD=0: no world layer"
-                      : !dev.push_descriptor || !vkCmdPushDescriptorSetKHR ? "the device has no push descriptors"
+                      : !pushes() ? "the device has no push descriptors"
                       : dev.hdr ? "an HDR window: the overlays are drawn in its own codes"
                       : !labels_format(format, &srgb) ? "the overlays' format is not one of 8 bits a channel"
                       : s.labels_off ? s.labels_off
@@ -972,28 +1060,20 @@ bool world_layer_run(VkCommandBuffer cmd, Texture* picture) {
     if (!list && !labels && !models) return false;
     TemporalScene sc{};
     if (!temporal_world_scene(sc)) return not_drawn(s, "no 3D scene this frame"), false;
-    if (const char* why = not_drawable(s, picture)) return not_drawn(s, why), false;
     const Texture* depth = sc.depth;
     if (!depth || !depth->image || !(depth->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) || depth->samples != VK_SAMPLE_COUNT_1_BIT ||
         !(depth->usage & VK_IMAGE_USAGE_SAMPLED_BIT))
         return not_drawn(s, "the scene's depth is not an image it can sample"), false;
     const world_depth::Model model = world_depth::model_of(sc.projection);
     if (!model.ok) return not_drawn(s, "the scene's projection is not a perspective one"), false;
-    if (!make_shared(s)) {
-        s.labels_off = "the renderer cannot draw the world layer on this device";   // (World roots: over the picture from now on)
-        return not_drawn(s, s.labels_off), false;
-    }
-    const VkPipeline pipe = pipeline_for(s, picture->format);
-    if (!pipe) return s.labels_off = "the world layer's pipeline was not made", not_drawn(s, "its pipeline was not made"), false;
+    Ready ready;
+    if (const char* why = look_at(s, picture, depth, ready)) return not_drawn(s, why), false;
     if (list && s.built != s.held->serial) rebuild(s);
     if (labels) wl::build_labels(s.labels, s.atlas_srgb, s.label_quads);
     else s.label_quads.clear();
     const bool shapes = list && !s.quads.empty();   // (empty: everything still waiting, images loading)
     if (models && !make_models_shared(s)) models = false;
     if (!shapes && s.label_quads.empty() && !models) return false;
-    const VkImageView target = view_of(s, picture->image, picture->format, VK_IMAGE_ASPECT_COLOR_BIT);
-    const VkImageView depth_view = view_of(s, depth->image, depth->format, VK_IMAGE_ASPECT_DEPTH_BIT);
-    if (!target || !depth_view) return not_drawn(s, "no view of the picture or of the scene's depth"), false;
     end_pass(cmd);
     struct Disturbed {   // (the draw path's pushes and bindings are gone: they are made again)
         ~Disturbed() { descriptors_disturbed(); }
@@ -1011,7 +1091,7 @@ bool world_layer_run(VkCommandBuffer cmd, Texture* picture) {
     }
     std::vector<const Img*> tex(2 + (shapes ? s.held->nimages : 0), nullptr);
     tex[0] = &s.white, tex[1] = s.font.ready ? &s.font : nullptr;
-    for (uint32_t i = 0; shapes && i < s.held->nimages; i++) {
+    for (uint32_t i = shapes ? s.held->nimages : 0; i-- > 0;) {   // (the last first: the reticle's, never kept waiting by a mod's)
         const LsVkUiImage& im = s.held->images[i];
         if (im.state != LSVK_UI_IMAGE_READY || !im.rgba || !im.w || !im.h) continue;
         Img& t = s.images[im.id];
@@ -1023,7 +1103,8 @@ bool world_layer_run(VkCommandBuffer cmd, Texture* picture) {
     BufferRef quads{}, label_quads{};
     if (shapes) quads = stream_copy(s.quads.data(), (uint64_t)s.quads.size() * sizeof(wl::Quad));
     if (!s.label_quads.empty()) label_quads = stream_copy(s.label_quads.data(), (uint64_t)s.label_quads.size() * sizeof(wl::Quad));
-    if ((shapes && !quads) || (!s.label_quads.empty() && !label_quads)) return not_drawn(s, "no room in the recording's stream"), false;
+    if ((shapes && !quads) || (!s.label_quads.empty() && !label_quads))
+        return shown.refused(), not_drawn(s, "no room in the recording's stream"), false;
     if (!shapes && s.label_quads.empty() && !models) return false;   // (models only, none up yet)
     if (s.told) s.told = nullptr, logf("vk: mods' world layer: drawn again");
     if (!s.drew_once)
@@ -1032,14 +1113,16 @@ bool world_layer_run(VkCommandBuffer cmd, Texture* picture) {
                                  s.label_quads.size(), picture->width, picture->height, sc.width, sc.height);
     full_barrier(cmd, "mods' world layer: the picture and the scene's depth, written before");
     const uint32_t w = picture->width, h = picture->height;
-    float pc[kPushBytes / 4]{};
+    EyeDraw one{ready.target, ready.depth, {}}, eyes[2];
+    float* const pc = one.pc;
     std::memcpy(pc, sc.view_projection, 64);
     pc[16] = sc.jitter[0], pc[17] = sc.jitter[1], pc[18] = (float)w, pc[19] = (float)h;
     pc[20] = sc.projection[0], pc[21] = sc.projection[5], pc[22] = (float)model.a, pc[23] = (float)model.b;
     pc[24] = (float)std::min(sc.width, depth->width), pc[25] = (float)std::min(sc.height, depth->height);
     pc[26] = (float)h / 1080.0f;
+    const uint32_t n = eyes_to_draw(picture, one, eyes);
     // the models first (their own pass, their own depth), the shapes and labels over them
-    const bool drew_models = models && draw_models(s, cmd, picture, target, depth_view, pc);
+    const bool drew_models = models && draw_models(s, cmd, picture, eyes, n);
     if (!shapes && s.label_quads.empty()) {   // (models only)
         if (!drew_models) return false;
         full_barrier(cmd, "mods' world layer: drawn into the picture");
@@ -1047,46 +1130,54 @@ bool world_layer_run(VkCommandBuffer cmd, Texture* picture) {
         return true;
     }
     if (drew_models) full_barrier(cmd, "mods' world layer: its models, drawn before its shapes");
-    VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-    ca.imageView = target, ca.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-    ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
-    ri.renderArea = {{0, 0}, {w, h}}, ri.layerCount = 1, ri.colorAttachmentCount = 1, ri.pColorAttachments = &ca;
-    vkCmdBeginRendering(cmd, &ri);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-    // (upside down, as the game's own draws: NVN's NDC has +y up, the picture's first row is its top; vk_draw.cpp)
-    const VkViewport viewport{0, (float)h, (float)w, -(float)h, 0.0f, 1.0f};
-    const VkRect2D scissor{{0, 0}, {w, h}};
-    vkCmdSetViewport(cmd, 0, 1, &viewport);
-    vkCmdSetScissor(cmd, 0, 1, &scissor);
-    vkCmdPushConstants(cmd, s.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushBytes, pc);
-    const VkDescriptorImageInfo di{s.point, depth_view, VK_IMAGE_LAYOUT_GENERAL};
-    // (one group: its quads, its texture, and the scene's depth pushed, then its quads drawn, six vertices each)
-    const auto draw = [&](const BufferRef& b, const Img& t, uint32_t first, uint32_t count) {
-        const VkDescriptorBufferInfo bi{b.buffer, b.offset, b.size};
-        const VkDescriptorImageInfo ti{s.linear, t.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet wr[3]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET},
-                                   {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
-        wr[0].dstBinding = 0, wr[0].descriptorCount = 1, wr[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        wr[0].pBufferInfo = &bi;
-        wr[1].dstBinding = 1, wr[1].descriptorCount = 1, wr[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        wr[1].pImageInfo = &ti;
-        wr[2].dstBinding = 2, wr[2].descriptorCount = 1, wr[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        wr[2].pImageInfo = &di;
-        vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.layout, 0, 3, wr);
-        vkCmdDraw(cmd, count * 6, 1, first * 6, 0);
-    };
-    for (const wl::Group& g : s.groups) {
-        if (!shapes) break;
-        const Img* t = g.texture < tex.size() ? tex[g.texture] : nullptr;
-        if (!t) continue;   // (an image still uploading, or a font that did not bake)
-        draw(quads, *t, g.first, g.count);
+    for (uint32_t eye = 0; eye < n; eye++) {
+        VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        ca.imageView = eyes[eye].target, ca.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        ri.renderArea = {{0, 0}, {w, h}}, ri.layerCount = 1, ri.colorAttachmentCount = 1, ri.pColorAttachments = &ca;
+        vkCmdBeginRendering(cmd, &ri);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ready.pipe);
+        // (upside down, as the game's own draws: NVN's NDC has +y up, the picture's first row is its top; vk_draw.cpp)
+        const VkViewport viewport{0, (float)h, (float)w, -(float)h, 0.0f, 1.0f};
+        const VkRect2D scissor{{0, 0}, {w, h}};
+        vkCmdSetViewport(cmd, 0, 1, &viewport);
+        vkCmdSetScissor(cmd, 0, 1, &scissor);
+        vkCmdPushConstants(cmd, s.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushBytes, eyes[eye].pc);
+        const VkDescriptorImageInfo di{s.point, eyes[eye].depth, VK_IMAGE_LAYOUT_GENERAL};
+        // (one group: its quads, its texture, and the scene's depth pushed, then its quads drawn, six vertices each)
+        const auto draw = [&](const BufferRef& b, const Img& t, uint32_t first, uint32_t count) {
+            const VkDescriptorBufferInfo bi{b.buffer, b.offset, b.size};
+            const VkDescriptorImageInfo ti{s.linear, t.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet wr[3]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET},
+                                       {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+            wr[0].dstBinding = 0, wr[0].descriptorCount = 1, wr[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            wr[0].pBufferInfo = &bi;
+            wr[1].dstBinding = 1, wr[1].descriptorCount = 1, wr[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            wr[1].pImageInfo = &ti;
+            wr[2].dstBinding = 2, wr[2].descriptorCount = 1, wr[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            wr[2].pImageInfo = &di;
+            vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.layout, 0, 3, wr);
+            vkCmdDraw(cmd, count * 6, 1, first * 6, 0);
+        };
+        for (const wl::Group& g : s.groups) {
+            if (!shapes) break;
+            const Img* t = g.texture < tex.size() ? tex[g.texture] : nullptr;
+            if (!t) continue;   // (an image still uploading, or a font that did not bake)
+            draw(quads, *t, g.first, g.count);
+        }
+        // the World roots drawn in the scene, after the shapes (as the UI over them), farther ones first: the atlas the thread that
+        // presents drew them into, on an earlier submit of this queue (vk_paint.cpp offscreen; full_barrier above), in
+        // SHADER_READ_ONLY_OPTIMAL as it leaves it
+        if (!s.label_quads.empty()) draw(label_quads, s.atlas, 0, (uint32_t)s.label_quads.size());
+        vkCmdEndRendering(cmd);
     }
-    // the World roots drawn in the scene, after the shapes (as the UI over them), farther ones first: the atlas the thread that
-    // presents drew them into, on an earlier submit of this queue (vk_paint.cpp offscreen; full_barrier above), in
-    // SHADER_READ_ONLY_OPTIMAL as it leaves it
-    if (!s.label_quads.empty()) draw(label_quads, s.atlas, 0, (uint32_t)s.label_quads.size());
-    vkCmdEndRendering(cmd);
+    if (shapes && s.list.marks) {
+        const uint32_t at = s.list.mark_image;
+        const bool text = s.list.mark_text;
+        marks_drawn(s, picture, ready, at ? tex[1 + at] : &s.white, at && s.images[s.held->images[at - 1].id].failed, !text || tex[1],
+                    text && !tex[1] && (s.font.failed || (s.font_pixels.empty() && !s.font.image)));
+    }
     full_barrier(cmd, "mods' world layer: drawn into the picture");
     texture_written(picture);   // (no reason: the picture is the upscale's output, as the effects after it write it)
     return true;

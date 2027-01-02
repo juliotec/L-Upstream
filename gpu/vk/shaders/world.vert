@@ -6,7 +6,7 @@ struct Quad {
     vec4 a;    // xyz: a line's from, a billboard's point; w: a line's width (px at 1080 lines), a billboard's scale
     vec4 b;    // a line: xyz its to. A billboard: its corners in local units, x0 y0 x1 y1 (y up)
     vec4 uv;   // u0 v0 u1 v1
-    vec4 d;    // far, fade
+    vec4 d;    // far, fade, unused, a billboard's turn about its point (radians, left positive)
     uvec4 e;   // colour 0xRRGGBBAA (sRGB), flags
 };
 layout(std430, set = 0, binding = 0) readonly buffer Quads { Quad quads[]; };
@@ -60,7 +60,9 @@ void main() {
         const vec4 c = project(it.a.xyz);
         v_uv = mix(it.uv.xy, it.uv.zw, q);
         if (c.w >= kNear) {
-            const vec2 l = vec2(mix(it.b.x, it.b.z, q.x), mix(it.b.w, it.b.y, q.y));
+            const vec2 u = vec2(mix(it.b.x, it.b.z, q.x), mix(it.b.w, it.b.y, q.y));
+            const float cs = cos(it.d.w), sn = sin(it.d.w);
+            const vec2 l = vec2(cs * u.x - sn * u.y, sn * u.x + cs * u.y);
             const vec2 o = (it.e.y & 64u) != 0u ? l * it.a.w * px_scale / (size * 0.5) * c.w : l * it.a.w * pc.proj.xy;
             dist = c.w;
             pos = vec4(c.xy + o, 0.0, c.w);

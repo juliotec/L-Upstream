@@ -13,6 +13,24 @@ why = "vk_host hands the renderer the game side's world lists"
 [[rule]]
 file = "gpu/vk/vk_world_layer.cpp"
 has = [
+    "return !kill_switch() && pushes() && !cannot.load(std::memory_order_relaxed);",
+    "const bool drawn = shown.present(marks_listed), can = can_draw();",
+    "const GameWorldList* g = can ? host->game_world_draws(drawn) : nullptr;",
+    "marks_listed = s.list.marks > 0;",
+    "if (!can && lists_asked) host->game_world_draws(false), any_set(kAnyList | kAnyModels, false);",
+    "if (!list && !labels && !models) return false;",
+    "if (const char* why = look_at(s, picture, depth, ready)) return not_drawn(s, why), false;",
+    "return shown.refused(), not_drawn(s, \"no room in the recording's stream\"), false;",
+    "if (shapes && s.list.marks) {",
+    "if (!has) logf(\"vk: mods' world layer: the device has no push descriptors: no mod's world shapes are drawn\");",
+]
+why = """a list is taken only where it can be drawn, and each ask says whether the reticle in it is: the game side tells by both \
+whether the game's own flat mark may go, and a last ask tells it where nothing can be drawn any more; with nothing listed no picture is \
+looked at; a device that cannot draw it is said in the log by the poll itself"""
+
+[[rule]]
+file = "gpu/vk/vk_world_layer.cpp"
+has = [
     "std::stable_sort(items[0].begin(), items[0].end()",
     "return world_models::before(a.mesh, *a.part, b.mesh, *b.part);",
     "if (!pushed || !same(*pushed, it)) {",

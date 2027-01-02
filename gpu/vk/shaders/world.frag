@@ -1,7 +1,7 @@
 #version 450
 // (longshot) The world layer's fragments (gpu/vk/vk_world_layer.cpp): its colour, its texture (none, the font's coverage, a
 // mod's image, a World root's label), and the scene's depth under it, as gpu/vk/world_layer.h's bias, behind_scene,
-// occluded_alpha and label_texel, which tests/world_layer_test.cpp checks: keep the two the same.
+// well_before, occluded_alpha and label_texel, which tests/world_layer_test.cpp checks: keep the two the same.
 layout(set = 0, binding = 1) uniform sampler2D tex;     // (the group's: the font, an image, the labels' atlas, or a white texel)
 layout(set = 0, binding = 2) uniform sampler2D depth;   // (the scene's depth, its depth aspect; texelFetch only)
 layout(push_constant) uniform P {
@@ -17,6 +17,7 @@ layout(location = 3) flat in uint v_flags;
 layout(location = 0) out vec4 color;
 
 float bias(float dist) { return 0.05 + 0.004 * dist; }
+float well_before(float dist) { return dist * 2.0 / 3.0; }
 float srgb_linear(float c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
 
 void main() {
@@ -37,7 +38,8 @@ void main() {
         const float den = d - pc.proj.z;
         const float v = abs(den) < 1e-12 ? 1e30 : pc.proj.w / den;
         const float scene = v > 0.0 ? v : 1e30;
-        if (scene < v_dist - bias(v_dist)) c.a *= mode == 1u ? 1.0 / 3.0 : 0.0;
+        const float margin = mode == 3u ? well_before(v_dist) : bias(v_dist);
+        if (scene < v_dist - margin) c.a *= mode == 0u ? 0.0 : 1.0 / 3.0;
     }
     if (c.a < 0.002) discard;
     color = c;

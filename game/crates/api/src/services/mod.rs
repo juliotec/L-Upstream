@@ -100,6 +100,7 @@ mod post;
 pub mod recordings;
 pub mod renderer_reasons;
 pub mod restart_note;
+mod reticle;
 mod roll;
 pub mod served;
 pub mod settings_host;
@@ -252,6 +253,7 @@ pub struct Services {
     programs: RefCell<gfx_programs::ProgramsService>,
     textures: RefCell<gfx_textures::TexturesService>,
     coat: RefCell<coat::CoatService>,
+    reticle: RefCell<reticle::ReticleService>,
     post: RefCell<post::PostService>,
     pad: RefCell<pad_routes::PadRoutesService>,
     models: RefCell<models::ModelsService>,
@@ -374,6 +376,7 @@ impl Services {
             programs: RefCell::default(),
             textures: RefCell::default(),
             coat: RefCell::default(),
+            reticle: RefCell::default(),
             post: RefCell::default(),
             pad: RefCell::default(),
             models: RefCell::default(),

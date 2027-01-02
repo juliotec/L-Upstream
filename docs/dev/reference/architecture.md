@@ -1254,19 +1254,25 @@ the shapes, the mods' glTF models (rule 8).
    frame, only when something changed or a shape follows an actor; it stays valid until the generation has changed
    twice. The thread that presents takes the newest once a present (`world_layer_poll`, beside `fx_poll`) when its
    generation moved and copies it at once into the renderer's own primitives (`world_list::make`: a box its 12 edges, a
-   circle its 48 segments, a billboard a quad or a text); a billboard's image is copied once, by the id the game side gave
+   circle its 48 segments, a billboard a quad or a text: standing on its point, or, for the engine's own (the
+   [headset's reticle](headset.md#the-reticle)), centred on it and turned about it); a billboard's image is copied once, by the id the game side gave
    it, and kept while a list names it.
 2. **Nothing without a shape.** Until a list with a shape has been taken, `world_layer_poll` compares the game side's
    generation and returns; the dispatch path asks `world_layer_any()`, one relaxed load, before it looks for the
    upscale's picture (`upscale_picture`, and the stub's path) or keeps the scene camera (`temporal_note_scene_draw`). An
-   empty list (every shape released) leaves `world_layer_any()` false. `RX_VK_WORLD=0` draws nothing for an A/B.
+   empty list (every shape released) leaves `world_layer_any()` false. `RX_VK_WORLD=0` draws nothing for an A/B. There, and
+   on a device that cannot draw the layer, no list is taken, and `WorldSink::drawn` says so to the game side. It says so
+   too while the headset's reticle is listed and not drawn (`world_shown.h`, told with each ask of `game_world_draws`): a
+   picture whose format cannot be blended into, a pipeline or the reticle's picture that was not made, one eye without its
+   view. It is listed no more until the weapon has been put away, and with nothing listed nothing is looked at.
 3. **Drawn on the gameplay upscale's picture, as part of the scene.** In `finish_upscale_picture`, on every path that
    writes the picture, before the screen effects after the upscale (so a grade applies to it) and frame generation's
    HUD-less copy (so made frames carry it), at the output's size (lines and letters stay sharp, and nothing is fed to a
    temporal upscaler without motion vectors). The camera is the scene's own (`temporal_world_scene`: the view-projection
    and projection `temporal_note_scene_draw` took this frame, kept in a copy of its own, `world_cam`: every upscaler takes
    the chain's camera as it draws, before the world layer runs), its jitter taken out in the vertex stage; the viewport is
-   upside down as the game's own draws are.
+   upside down as the game's own draws are. With [a picture for each eye](headset.md#a-picture-for-each-eye) the passes are
+   recorded for both, each with its own eye's camera, layer of the picture and depth; the quads, records and pipelines are the same.
 4. **Each fragment is tested against the scene's depth, never waited for.** The fragment stage fetches the scene's depth
    texel under its pixel (the scene fills the picture) and turns it into a view distance through the scene's projection
    (`world_depth.h`'s model), compared with the fragment's own (its clip w) less a bias (`world_layer.h bias`: 5 cm and
@@ -1279,7 +1285,8 @@ the shapes, the mods' glTF models (rule 8).
    the file) into one R8 atlas, at the first list with a text. No shader of a mod's runs: the pipeline is the renderer's,
    one per picture format, blended where the format can be (`COLOR_ATTACHMENT_BLEND`, else not drawn, said once).
 6. **Caps.** 16,384 shapes and 16,384 primitives a mod (the game side's `LimitError`), 65,536 primitives a frame for every
-   mod together and 64 images a list (`world_list.h`; the rest left out), a text 128 bytes.
+   mod together and 64 images a list (`world_list.h`; the rest left out), a text 128 bytes. The headset's reticle, its count
+   and its picture have room of their own beside these, so no mod's shapes can take their place.
 7. **World roots drawn in the scene (`occlude="depth"`) are the UI's drawing in the world layer's pass, never a wait.** The
    thread that presents lays such a root out as any World root and draws it with the painter into its cell of one atlas
    (`world_layer.h` `Atlas`: 2,048 x 1,024 texels of the overlays' own format, 64 cells, each kept while its root's size

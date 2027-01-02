@@ -215,9 +215,11 @@ room's up alone), and the stick's turn is the angle round the world's up from th
 update asks again (an update that finds the head's own matrix asks for the last turn again, if it still may be), and
 where updates stop (a load, the title) the stick is as the game reads it by itself. Only with the head on camera zero
 (Third person with a pose; not in a movie, at the title, the file select or a load), the game's state play (no event:
-cutscenes and conversations, whose choices take the stick; not paused), no game menu up, and the player camera following
-Link (`camera.update`'s state 3 or 4: a first-person aim leaves it in another while the stick aims). Controller needs the
-left controller there and aimed; without it the stick is as the drawn view has it.
+cutscenes and conversations, whose choices take the stick; not paused), no game menu up, and either the player camera following
+Link (`camera.update`'s state 3 or 4: a ladder and Epona leave it in another) or Link aiming the bow, the slingshot, the
+hookshot or the boomerang (`shot_line::aimed`), if it followed him just before he aimed: another camera draws then, and the
+left stick still walks him by the view drawn. Controller needs the left controller there and aimed; without it the stick is
+as the drawn view has it.
 
 The host turns the stick at each of the player's reads (`host/nn_hid.c npad_states`, `host/headset_pad.h hs_move_turn`):
 every source's left stick (a pad's, the VR controllers' as a pad, the keys', the control bridge's), after the free camera
@@ -234,6 +236,76 @@ turned -90.0 degrees from the drawn view's, 600 updates` (with the heading in th
 
 The game's camera follows Link as it always does: running across its view swings it round behind him, and the head's
 view with it, as the game's camera does when the stick is pushed sideways.
+
+### Link's body while he aims
+
+While Link aims, standing, walking or in the air, the game turns his body toward the forward of the view it draws, bends it
+to his shot, has his head look there and frightens who stands there. In flat play that is the camera he aims with. In Third
+person the view drawn has the head on it, so all of it followed the player's head while the shot still went where the game's
+camera looks. Each of these has just loaded the view matrix's back row at its site:
+
+| What | Where | Site |
+|---|---|---|
+| The turn of his body, round the world's up alone | f_830395d0, its twin f_830396a0, and f_830394d0 by the point f_830375b0 finds along the view | `player.aimTurn`, `aimTurnOther`, `aimTurnPoint`, `aimPoint` |
+| The bend to a bow's or slingshot's shot: that same point, held to the view's slope | f_82e98d00 | `player.aimPoint`, `aimWaist` |
+| The bend to the boomerang's throw: 10 m along the view | f_82e98d00, in two places | `player.aimThrow`, `aimThrowOther` |
+| Where his head looks with an item ready: 20 m along the view | f_82e9a070 | `player.aimLook` |
+| Who takes fright (AimTerror): 20 m along the view | f_830457a0, and f_804caa80 where that has no line | `player.aimTerrorLine`, `aimTerror` |
+
+When the row is bit for bit one the head wrote, it is changed for the one the game's camera had at the same update
+(`camera/aim_turn.rs`, `head.rs`'s `own_back`). Any other row stays as it is. His head's look is changed only while he aims
+(`shot_line::aimed_by`): with an item ready and not aimed it is along the view drawn. With the headset off or another View each
+site is one look at a flag. The hookshot's bend needs nothing: it is to the point the game's own aim check found.
+
+f_83037db0 reads the same row and is left alone: it gives the way a sword's blow or its charge, a side step, a backflip, a
+drawn weapon, a bottle's swing and JumpRide start toward, and none of them is an aim.
+
+### The reticle
+
+The game's own mark for an aimed weapon is flat, in the middle of a picture that turns with the head; the shot goes where
+the game's aim camera looks. With the **Reticle** row on (key `headset_reticle`, the default; shown with VR Headset on and
+View Third person) a mark stands in the world instead, where the shot would land. Shape, Size, Colour, Opacity and
+Animation (`headset_reticle_shape`, `_size`, `_color`, `_opacity`, `_animation`) are its looks. All read live.
+
+**Where it is** (`games/oot/crates/game-core/src/shot_mark.rs`, asked once a frame by the services), only while Link aims,
+in play, with the head driving the camera:
+
+- **Bow, slingshot, boomerang.** `shot_line.rs` reads the line the game aims along (the aim camera's, the weapon's range)
+  and `rays.rs` asks the game's ray query about it in the physics step, with the filter of the game's own shot. The answer
+  is there the next frame. What is kept of it is its distance along the line, put on the new frame's line: walking sideways
+  the mark does not trail behind. An answer is drawn for four more frames at most while no newer one comes.
+- **The first surface.** The boomerang's own aim passes walls (its point is 12 m away), and a shot from a place pressed
+  against something starts again behind it; a mark there would be behind a wall, and the eyes would cross on it. So the mark
+  is at the first surface a shot meets, and at the game's point when there is none.
+- **Hookshot, Longshot.** With something in reach the game draws its own dot there and there is no mark. With nothing in
+  reach the mark is at the far end the game's aim check holds, copied as the game has just updated it (the site
+  `shots.hookshotAim`, attached only while he aims one).
+
+**The game's aim check, its launch and its aim functions are never called.** Asked at another time than the game's own, they
+read parts a weapon may not have, from addresses near zero: zeros on Linux, a crash on Windows. Every read of what the game
+may give back is a copy that cannot fault, and one that is empty (the camera gone, the weapon put away, a load) gives no
+mark, never a guess; the tests of `shot_mark.rs` hold both.
+
+**How it is drawn** (`game/crates/api/src/services/reticle.rs`): billboards in the mods' [world layer](architecture.md#the-world-layer),
+so both eyes get it at its own depth in Stereo 3D. It is as large to the eye at any distance and no nearer than 1 m. Where the
+scene is nearer than a third of its distance (Link and his bow before a mark more than about 10 m away, 12 m when he is grown),
+it is drawn at a third of its opacity, pixel by pixel, and so is the count beside it; never hidden
+(`LSVK_WORLD_OCCLUDE_FADE_WELL`, the engine's own: no mod's shape has it). The ground a shot lands on stays farther than that
+at the mark's lower edge, level or falling by up to 45 degrees, at every Size and range (the sums are in
+`gpu/vk/tests/world/world_layer.cpp`). A wall close beside the line may dim the mark's side. Its picture is composed once for
+each shape and size; the colour, the opacity and the animation are the draw's own.
+
+**The game's flat mark** (UIPointerScreen) is left undrawn meanwhile, between two shots too, by the widescreen mod's hook of
+the HUD's screens, and the ammunition count beside it is drawn beside the reticle. The fishing rod's stays. So does every
+one with the Reticle row off, in the Screen in the room, in a build without what the reticle needs, or where the renderer
+does not draw the world layer: not at all, or not on the picture it has (`gpu/vk/world_shown.h`; it is back within ten
+presents and stays until nothing has been aimed for two seconds: the next aim tries the layer again). It is back, too, when
+he has aimed for 30 frames with no answer; the hookshot's check says nothing while the hook flies, which does not count.
+A mod that hides the game's HUD (`hideGameHud`) hides the reticle and its count with it; the player's own Toggle HUD hides
+neither, as it leaves the game's flat mark up. In a mini-game that lends Link his shots (a shooting gallery) the count is
+of those, as the game's own is.
+
+With no headset, or another View, a frame costs one look at the settings.
 
 ## A picture for each eye
 
@@ -272,8 +344,11 @@ place below is one test that says no.
   traces for one.
 - **Draws share a pass by their boxes** (`draw_box.h`) only without it: the boxes are of the game's one camera, and two draws that are
   apart there may meet in an eye.
-- **What draws into the left eye's alone:** the mods' screen effects and world layer, and ReShade. They take the one image they are
-  given, whose view is the left's.
+- **The mods' world layer** (`vk_world_layer.cpp`'s `eyes_to_draw`) has a pass for each eye: its shapes, models and the World roots
+  drawn in the scene (`occlude="depth"`), with the scene's camera moved to that eye and tested against that eye's own depth. A World
+  root of another kind is drawn at the window, so [the headset's picture](#the-picture) has none of them.
+- **What draws into the left eye's alone:** the mods' screen effects and ReShade. They take the one image they are given, whose view
+  is the left's.
 - **NVIDIA's driver** tests the left eye's draws against an old clear after a copy filled both layers of a depth image. An empty pass
   over the left layer right before such a copy avoids it (`device_policy.h depth_left_attached`).
 

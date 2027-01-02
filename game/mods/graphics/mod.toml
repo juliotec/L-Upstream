@@ -556,6 +556,85 @@ hideWhen = "headset == 0 || headset_view != 1"
 abi = ["host"]
 place = { tab = "vr", section = "movement" }
 
+# (Third person's reticle, where the aimed shot would land: docs/dev/reference/headset.md#the-reticle. The services draw it
+# with the mods' world shapes, api services/reticle.rs, whose fallbacks these ranges follow)
+[[settings]]
+id = "headset_reticle"
+type = "toggle"
+default = true
+label = "Reticle"
+store = "options"
+presetExempt = true
+hideWhen = "headset == 0 || headset_view != 1"
+abi = ["host"]
+place = { tab = "vr", section = "movement" }
+
+[[settings]]
+id = "headset_reticle_shape"
+type = "choice"
+options = ["Classic", "Dot", "Ring", "Cross", "Ring dot"]
+default = 0
+label = "Shape"
+store = "options"
+presetExempt = true
+hideWhen = "headset == 0 || headset_view != 1 || headset_reticle == 0"
+abi = ["host"]
+place = { tab = "vr", section = "movement" }
+
+[[settings]]
+id = "headset_reticle_size"
+type = "slider"
+min = 50
+max = 200
+step = 25
+default = 100
+unit = "%"
+label = "Size"
+store = "options"
+presetExempt = true
+hideWhen = "headset == 0 || headset_view != 1 || headset_reticle == 0"
+abi = ["host"]
+place = { tab = "vr", section = "movement" }
+
+[[settings]]
+id = "headset_reticle_color"
+type = "choice"
+options = ["White", "Gold", "Green", "Red", "Blue", "Pink"]
+default = 0
+label = "Colour"
+store = "options"
+presetExempt = true
+hideWhen = "headset == 0 || headset_view != 1 || headset_reticle == 0"
+abi = ["host"]
+place = { tab = "vr", section = "movement" }
+
+[[settings]]
+id = "headset_reticle_opacity"
+type = "slider"
+min = 25
+max = 100
+step = 25
+default = 100
+unit = "%"
+label = "Opacity"
+store = "options"
+presetExempt = true
+hideWhen = "headset == 0 || headset_view != 1 || headset_reticle == 0"
+abi = ["host"]
+place = { tab = "vr", section = "movement" }
+
+[[settings]]
+id = "headset_reticle_animation"
+type = "choice"
+options = ["Off", "Spin", "Pulse"]
+default = 1
+label = "Animation"
+store = "options"
+presetExempt = true
+hideWhen = "headset == 0 || headset_view != 1 || headset_reticle == 0"
+abi = ["host"]
+place = { tab = "vr", section = "movement" }
+
 # (the menu's panel in the headset, where a controller's grip left it: docs/dev/reference/headset.md#moving-the-panel. The
 # renderer sets them as a grip lets go (gpu/vk/settings/headset.cpp) and reads them as a run first sets the panel before the
 # head. Its limits and home: gpu/vk/headset_panel_move.h kMenu, which these ranges and defaults follow)

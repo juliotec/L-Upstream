@@ -161,6 +161,12 @@ typedef struct LsSettings {
     int32_t headset_view;                    /* headset_view (graphics: renderer, host) */
     int32_t headset_stereo;                  /* headset_stereo (graphics: renderer, at the next start) */
     int32_t headset_move;                    /* headset_move (graphics: host) */
+    int32_t headset_reticle;                 /* headset_reticle (graphics: host) */
+    int32_t headset_reticle_shape;           /* headset_reticle_shape (graphics: host) */
+    int32_t headset_reticle_size;            /* headset_reticle_size (graphics: host) */
+    int32_t headset_reticle_color;           /* headset_reticle_color (graphics: host) */
+    int32_t headset_reticle_opacity;         /* headset_reticle_opacity (graphics: host) */
+    int32_t headset_reticle_animation;       /* headset_reticle_animation (graphics: host) */
     int32_t headset_menu_side;               /* headset_menu_side (graphics: renderer) */
     int32_t headset_menu_up;                 /* headset_menu_up (graphics: renderer) */
     int32_t headset_menu_away;               /* headset_menu_away (graphics: renderer) */
@@ -519,6 +525,12 @@ typedef struct LsSettings {
     "headset_view int32_t 0\n" \
     "headset_stereo int32_t 0\n" \
     "headset_move int32_t 0\n" \
+    "headset_reticle int32_t 0\n" \
+    "headset_reticle_shape int32_t 0\n" \
+    "headset_reticle_size int32_t 0\n" \
+    "headset_reticle_color int32_t 0\n" \
+    "headset_reticle_opacity int32_t 0\n" \
+    "headset_reticle_animation int32_t 0\n" \
     "headset_menu_side int32_t 0\n" \
     "headset_menu_up int32_t 0\n" \
     "headset_menu_away int32_t 0\n" \
@@ -869,6 +881,12 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr 
     X(headset_view, "headset_view") \
     X(headset_stereo, "headset_stereo") \
     X(headset_move, "headset_move") \
+    X(headset_reticle, "headset_reticle") \
+    X(headset_reticle_shape, "headset_reticle_shape") \
+    X(headset_reticle_size, "headset_reticle_size") \
+    X(headset_reticle_color, "headset_reticle_color") \
+    X(headset_reticle_opacity, "headset_reticle_opacity") \
+    X(headset_reticle_animation, "headset_reticle_animation") \
     X(headset_menu_side, "headset_menu_side") \
     X(headset_menu_up, "headset_menu_up") \
     X(headset_menu_away, "headset_menu_away") \

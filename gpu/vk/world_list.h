@@ -52,12 +52,15 @@ struct List {
     std::vector<LsVkUiImage> images;
     LsVkWorldList l{};
     uint32_t shapes = 0, dropped = 0;   // (the shapes listed; those left out: bad numbers, past the caps)
+    uint32_t marks = 0;                 // (the headset's reticle and its count among the items)
+    uint32_t mark_image = 0;            // (the reticle's image as a quad names it: its index + 1, 0 none)
+    bool mark_text = false;             // (it has a count)
 };
 
 namespace detail {
 inline bool finite3(const float v[3]) { return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); }
 inline void base(const GameWorldDraw& d, LsVkWorldItem& it) {
-    it.occlude = d.occlude <= LSVK_WORLD_OCCLUDE_NONE ? (uint8_t)d.occlude : (uint8_t)LSVK_WORLD_OCCLUDE_HIDE;
+    it.occlude = d.occlude <= LSVK_WORLD_OCCLUDE_FADE_WELL ? (uint8_t)d.occlude : (uint8_t)LSVK_WORLD_OCCLUDE_HIDE;
     it.color = rgba8(d.color);
     // (0: no limit, as far as a point may be from the origin and back; the fade a fifth of it when not given)
     it.far_m = d.max_distance > 0.0f && std::isfinite(d.max_distance) ? d.max_distance : (float)(4.0 * LSVK_WORLD_FAR_ORIGIN);
@@ -77,10 +80,12 @@ inline size_t utf8_cut(const char* s, size_t cap) {
 /// taken into `store` (copied the first time), those it no longer names let go
 inline void make(const GameWorldList* g, uint64_t serial, Store& store, List& out) {
     out.items.clear(), out.text.clear(), out.images.clear();
-    out.shapes = 0, out.dropped = 0;
+    out.shapes = 0, out.dropped = 0, out.marks = 0, out.mark_image = 0, out.mark_text = false;
     for (auto& [id, im] : store.images) im.named = false;
     std::vector<uint64_t> named;   // (the images in the list's order: index + 1 is a quad's image)
-    const auto room = [&](size_t n) { return out.items.size() + n <= (size_t)LSVK_WORLD_ITEMS; };
+    uint32_t mark_images = 0;
+    // (the reticle's are beside the mods' caps, so that no mod's shapes can take its place)
+    const auto room = [&](size_t n) { return out.items.size() - out.marks + n <= (size_t)LSVK_WORLD_ITEMS; };
     const auto line = [&](const GameWorldDraw& d, const float a[3], const float b[3]) {
         LsVkWorldItem it{};
         it.kind = LSVK_WORLD_LINE;
@@ -125,12 +130,15 @@ inline void make(const GameWorldList* g, uint64_t serial, Store& store, List& ou
             continue;
         }
         case GAME_WORLD_BILLBOARD: {
-            if (!room(1) || !std::isfinite(d.size) || d.size <= 0.0f) break;
+            const bool mark = d.occlude == LSVK_WORLD_OCCLUDE_FADE_WELL;
+            if (!(mark ? out.marks < (uint32_t)LSVK_WORLD_MARK_ITEMS : room(1)) || !std::isfinite(d.size) || d.size <= 0.0f) break;
             LsVkWorldItem it{};
             detail::base(d, it);
             it.pixels = d.pixels ? 1 : 0;
             it.background = rgba8(d.background);
             it.size = d.size;
+            it.centred = d.centred ? 1 : 0;
+            it.turn = std::isfinite(d.turn) ? d.turn : 0.0f;
             std::memcpy(it.a, d.a, sizeof it.a);
             if (d.text) {
                 const size_t n = detail::utf8_cut(d.text, LSVK_WORLD_TEXT);
@@ -145,7 +153,9 @@ inline void make(const GameWorldList* g, uint64_t serial, Store& store, List& ou
                     size_t k = 0;
                     while (k < named.size() && named[k] != d.image_id) k++;
                     if (k == named.size()) {
-                        if (k >= (size_t)LSVK_WORLD_IMAGES) break;   // (past 64 images in one list: not drawn)
+                        // (past 64 images in one list: not drawn; the reticle's own is one more)
+                        if (mark ? mark_images > 0 : k - mark_images >= (size_t)LSVK_WORLD_IMAGES) break;
+                        mark_images += mark;
                         Image& im = store.images[d.image_id];
                         if (!im.id) {   // (new: its pixels copied once, an id of the renderer's)
                             im.id = store.next_id++;
@@ -157,6 +167,11 @@ inline void make(const GameWorldList* g, uint64_t serial, Store& store, List& ou
                     }
                     it.image = (uint32_t)k + 1;
                 }
+            }
+            if (mark) {
+                out.marks++;
+                if (it.image) out.mark_image = it.image;
+                out.mark_text |= it.kind == LSVK_WORLD_TEXT_ITEM;
             }
             out.items.push_back(it);
             continue;

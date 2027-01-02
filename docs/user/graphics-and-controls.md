@@ -153,6 +153,12 @@ preset.
 | | Reset panel | Puts the menu's panel in the headset back to its first place and size (shown with VR Headset on; [Headset](advanced.md#headset)) | — |
 | | Move direction | Camera, Headset, Controller: which way the left stick moves Link in Third person: by the game's camera, where you face, where your left controller points (shown with View Third person; [Headset](advanced.md#headset)) | Camera |
 | | Aim hand | Off, Left, Right: the VR controller that aims where the game uses motion (shown with VR Headset on; [Headset](advanced.md#headset)) | Right |
+| | Reticle | Off, On: a mark in the world where an aimed shot would land (this row and its looks below are shown with View Third person; [Headset](advanced.md#headset)) | On |
+| | Shape | Classic, Dot, Ring, Cross, Ring dot | Classic |
+| | Size | 50% to 200%, in steps of 25% | 100% |
+| | Colour | White, Gold, Green, Red, Blue, Pink | White |
+| | Opacity | 25% to 100%, in steps of 25% | 100% |
+| | Animation | Off, Spin, Pulse | Spin |
 | Gameplay | Christmas | Off, On: Longshot's Christmas event (shown on 24 and 25 December; the same switch as on the Seasonal events page; [Seasonal events](#seasonal-events)) | On |
 | | HUD layout | Screen's edges, Middle 16:9 or Custom | Screen's edges |
 | | Customize HUD Placement | Opens the Customize HUD Placement page: the hearts and magic, the item buttons and the minimap, each moved and sized on its own, and Reset HUD placement (shown while HUD layout is Middle 16:9 or Custom) | — |

@@ -1,0 +1,87 @@
+# The parts of the world layer's files its checks compile (tests/README.md)
+
+# (the headset's reticle has room of its own beside the mods' shapes: world_reticle_room.cpp)
+[world_list_room]
+source = "gpu/vk/world_list.h"
+between = ["namespace world_list {", "}  // namespace world_list"]
+
+[[world_list_room.mutant]]
+name = "the reticle's picture among the mods' 64"
+replace = [["if (mark ? mark_images > 0 : k - mark_images >= (size_t)LSVK_WORLD_IMAGES) break;", "if (k >= (size_t)LSVK_WORLD_IMAGES) break;"]]
+
+[[world_list_room.mutant]]
+name = "the reticle's picture takes one of the mods'"
+replace = [["k - mark_images >=", "k >="]]
+
+[[world_list_room.mutant]]
+name = "the reticle among the mods' primitives"
+replace = [["(mark ? out.marks < (uint32_t)LSVK_WORLD_MARK_ITEMS : room(1))", "room(1)"]]
+
+[[world_list_room.mutant]]
+name = "the reticle takes some of the mods' primitives"
+replace = [["out.items.size() - out.marks + n", "out.items.size() + n"]]
+
+[world_build_room]
+source = "gpu/vk/world_layer.h"
+between = ["namespace world_layer {", "}  // namespace world_layer"]
+
+[[world_build_room.mutant]]
+name = "the reticle's quads among the mods'"
+replace = [["if (!mark && total >=", "if (total >="]]
+
+[[world_build_room.mutant]]
+name = "the reticle's quads take some of the mods'"
+replace = [["total += !mark;", "total++;"]]
+
+# (the game's own flat reticle is left out only while the headset's is drawn: world_shown.cpp)
+[world_shown]
+source = "gpu/vk/world_shown.h"
+between = ["class Shown {", "}  // namespace world_shown"]
+
+[[world_shown.mutant]]
+name = "a picture refused again and again is no failure"
+replace = [["last == kNot ? ++bad_ >= kRefused :", "last == kNot ? false :"]]
+
+[[world_shown.mutant]]
+name = "a mark listed and never drawn is no failure"
+replace = [[": ++missed_ >= kMissed)", ": false)"]]
+
+[[world_shown.mutant]]
+name = "a mark's first frame a failure"
+replace = [["++missed_ >= kMissed", "++missed_ >= 1"]]
+
+[[world_shown.mutant]]
+name = "a failure kept with nothing listed"
+replace = [["if (!marks) bad_ = missed_ = 0, failed_ = false;", "if (!marks) bad_ = missed_ = 0;"]]
+
+[[world_shown.mutant]]
+name = "a mod's refused shape counts against the reticle"
+replace = [["if (!marks) bad_ = missed_ = 0, failed_ = false;\n        else if", "if"]]
+
+[[world_shown.mutant]]
+name = "a reticle's picture that failed tried again at each aim"
+replace = [["!failed_ && !never_.load(std::memory_order_relaxed)", "!failed_"]]
+
+[[world_shown.mutant]]
+name = "one good picture hides another's refusal"
+replace = [["last_.compare_exchange_strong(none, kTook, std::memory_order_relaxed);", "last_.store(none = kTook, std::memory_order_relaxed);"]]
+
+[world_look]
+source = "gpu/vk/vk_world_layer.cpp"
+between = ["struct Ready {", "/// The overlays' formats an atlas of labels can be"]
+
+[[world_look.mutant]]
+name = "a picture or pipeline that failed is not said"
+replace = [["if (why) shown.refused();", ""]]
+
+[[world_look.mutant]]
+name = "a picture that can be drawn on counts as the mark drawn"
+replace = [["if (why) shown.refused();", "if (why) shown.refused(); else shown.took();"]]
+
+[[world_look.mutant]]
+name = "one eye drawn is enough"
+replace = [["|| stereo::right_view(on.target) != on.target", "|| true"]]
+
+[[world_look.mutant]]
+name = "the mark drawn with its picture not up yet"
+replace = [["else if (image && font && both_eyes", "else if (both_eyes"]]

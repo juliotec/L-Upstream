@@ -921,6 +921,14 @@ impl Reads {
         self.word(field, base).filter(|&p| p != 0)
     }
 
+    /// The scalar `off` bytes into the record at `base`.
+    pub(crate) fn at<T: mem::Scalar>(self, base: u64, off: u64) -> Option<T> {
+        match self {
+            Reads::Bounded => mem::read(base, off),
+            Reads::Copied => mem::copy(base, off),
+        }
+    }
+
     fn bytes(self, base: u64, off: u64, out: &mut [u8]) -> bool {
         match self {
             Reads::Bounded => mem::read_bytes(base, off, out),

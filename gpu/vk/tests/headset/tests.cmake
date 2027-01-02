@@ -8,6 +8,7 @@ ls_test(eye_copies SOURCES eye_copies.cpp CUTS upload_layout_guard eye_depth_fil
 ls_test(eye_uploads SOURCES eye_uploads.cpp CUTS upload_layout_guard upload_both_eyes NEEDS vulkan_headers FLAGS -Wall -Wextra)
 ls_test(eye_cameras SOURCES eye_cameras.cpp CUTS stereo_rules eye_copies stereo_uniforms INCLUDES "${REPO}" FLAGS -Wall -Wextra
         -Wno-missing-field-initializers)
+ls_test(eye_world_layer SOURCES eye_world_layer.cpp CUTS eye_world_layer INCLUDES "${REPO}" FLAGS -Wall -Wextra)
 ls_test(headset_close_gpu SOURCES headset_close_gpu.cpp CUTS headset_close_gpu FLAGS -Wall -Wextra -Wno-unused-parameter
         -Wno-missing-field-initializers)
 ls_test(headset_start_close SOURCES headset_start_close.cpp NO_DOCTEST CUTS headset_life headset_start_close NEEDS unix

@@ -391,9 +391,9 @@ typedef struct LsVkHost {
        is a GAME_PASS_SHADER pass of game_post_passes: game_post_report says what the renderer made of it (GAME_PASS_RUNNING
        ..., its GPU time last frame in us, why it stopped), from the thread that presents, when that changes. The world
        layer's shapes to draw (game_world_draws: valid until its generation has changed twice; the renderer copies what it
-       draws at once). Any thread */
+       draws at once; it says with each ask whether the reticle listed comes to be drawn, world_shown.h). Any thread */
     void (*game_post_report)(uint64_t id, int state, uint32_t gpu_us, const char *why);
-    const GameWorldList *(*game_world_draws)(void);
+    const GameWorldList *(*game_world_draws)(uint32_t drawn);
     /* (version 56, longshot) the world layer's models (game/game.h's GameWorldModelList: each a mod's glTF mesh at a
        transform; gpu/vk/world_models.h copies each mesh once by its id, vk_world_layer.cpp draws them in the scene before
        the shapes). Published with the shapes, the same generation, valid until it has changed twice. Any thread */

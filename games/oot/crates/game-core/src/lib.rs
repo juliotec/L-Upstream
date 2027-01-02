@@ -76,6 +76,8 @@ pub mod save_now;
 pub mod save_place;
 pub mod save_start;
 pub mod session;
+pub mod shot_line;
+pub mod shot_mark;
 pub mod skip_prompt;
 pub mod skips;
 pub mod song_response;

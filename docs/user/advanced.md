@@ -98,8 +98,14 @@ changed. The mods' screen effects and ReShade show in the left eye only. It need
 **Move direction** (on the same tab, shown in Third person) says which way the left stick's forward moves Link. **Camera**
 (the default) moves him by the game's camera, as on a screen, wherever you look. **Headset** moves him where you face:
 turn your head and push forward, and he runs that way. **Controller** moves him where your left VR controller points.
-Only the turn left and right counts, not looking up or down. In menus, conversations, cutscenes and first-person aiming
-the stick is the game's as always. The game's camera still swings behind Link as he runs, and the view with it.
+Only the turn left and right counts, not looking up or down. It holds while Link aims, too. In menus, conversations and
+cutscenes and on a ladder the stick is the game's as always. The game's camera still swings behind Link as he runs, and
+the view with it.
+
+**Reticle** (on the same tab, shown in Third person) marks where an aimed shot would land: with the slingshot, the bow and
+the boomerang, and with the Hookshot while nothing is in its reach (the game's own red dot shows what is). It stands in the
+world, so it stays there when you turn your head, and the ammunition left is beside it. **Shape**, **Size**, **Colour**,
+**Opacity** and **Animation** change its look. Off shows the game's own reticle, in the middle of your view.
 
 **The picture's size** in Third person is the headset's own: at the start the game asks the runtime for its eye size and
 uses it as the Output resolution for that run (a Quest 3 on WiVRn: 2064x2160, a little taller than wide), so the picture

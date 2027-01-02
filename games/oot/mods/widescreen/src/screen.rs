@@ -122,12 +122,18 @@ pub fn hud_update_begin(screen: u64) -> HudUpdate {
     let by_a_mod = screen != 0 && game_core::pause::hud_hidden();
     // (a mod hides the lock-on cursor: its 2D screen is undrawn too, the mod on or off, the rest of the HUD as it is)
     let lock_on_hidden = screen != 0 && game_core::hud::lock_on::hidden();
-    let vtable = if screen != 0 && (running || by_a_mod || lock_on_hidden) {
+    // (the game's flat mark of an aimed weapon, while the headset's reticle is in the world: undrawn in the same way)
+    let pointer_hidden = screen != 0 && game_core::shot_mark::pointer_hidden();
+    let vtable = if screen != 0 && (running || by_a_mod || lock_on_hidden || pointer_hidden) {
         game_core::mem::read::<u64>(screen, VTABLE).unwrap_or(0)
     } else {
         0
     };
-    let lock_on = lock_on_hidden && vtable == crate::layout::LOCK_ON_VTABLE;
+    let replaced = (lock_on_hidden && vtable == crate::layout::LOCK_ON_VTABLE)
+        || (pointer_hidden && vtable == crate::layout::POINTER_VTABLE);
+    if pointer_hidden && vtable == crate::layout::POINTER_VTABLE {
+        game_core::shot_mark::pointer_updated(screen);
+    }
     let previous_player_status = PLAYER_STATUS.with(|scope| {
         scope.replace(running && vtable == crate::layout::PLAYER_STATUS_VTABLE && game_core::prompts::live_font_ready())
     });
@@ -139,7 +145,7 @@ pub fn hud_update_begin(screen: u64) -> HudUpdate {
         game_core::pause::hud_screen_updated(vtable);
     }
     if !running {
-        if lock_on || (by_a_mod && ((is_map_screen(screen) && is_minimap(screen)) || mod_hides(screen, vtable))) {
+        if replaced || (by_a_mod && ((is_map_screen(screen) && is_minimap(screen)) || mod_hides(screen, vtable))) {
             u.collapsed = collapse_projection(screen).map(|saved| (screen, saved));
         }
         return u;
@@ -157,7 +163,7 @@ pub fn hud_update_begin(screen: u64) -> HudUpdate {
     }
     let hidden = game_core::hud::player_hidden();
     if !game_core::map::is_map_vtable(vtable) {
-        if lock_on || (hidden && is_gameplay_hud_screen(vtable)) || (by_a_mod && mod_hides(screen, vtable)) {
+        if replaced || (hidden && is_gameplay_hud_screen(vtable)) || (by_a_mod && mod_hides(screen, vtable)) {
             u.collapsed = collapse_projection(screen).map(|saved| (screen, saved));
         }
         return u;
@@ -477,13 +483,19 @@ mod tests {
         }
     }
 
-    /// A mod's hide of the lock-on cursor leaves its 2D screen (UIAttentionLockOnScreen) undrawn, the mod on or off,
-    /// and every other screen as the game draws it; given back, it is drawn again.
+    /// A mod's hide of the lock-on cursor leaves its 2D screen (UIAttentionLockOnScreen) undrawn, and the headset's
+    /// reticle the game's flat mark (UIPointerScreen), the mod on or off, and every other screen as the game draws it;
+    /// given back, it is drawn again.
     #[test]
-    fn a_hidden_lock_on_cursor_leaves_its_screen_undrawn_and_the_rest_drawn() {
+    fn a_hidden_lock_on_cursor_or_flat_mark_leaves_its_screen_undrawn_and_the_rest_drawn() {
         const DRAWN: [f32; 4] = [0.5, 0.9, 0.5, -0.9];
         const HEARTS: u64 = 0x9600_0000;
-        const LOCK_ON: u64 = 0x9700_0000;
+        const HIDDEN: u64 = 0x9700_0000;
+        type Hide = (&'static str, u64, fn(bool));
+        let hides: [Hide; 2] = [
+            ("the lock-on's", layout::LOCK_ON_VTABLE, game_core::hud::lock_on::hide),
+            ("the flat mark's", layout::POINTER_VTABLE, game_core::shot_mark::hide_pointer_for_tests),
+        ];
         let drawn = |screen: u64| {
             let u = hud_update_begin(screen);
             let drawn = fake::read(screen + layout::HUD_PROJECTION, 4) != 0f32.to_bits().to_le_bytes();
@@ -493,10 +505,10 @@ mod tests {
             drawn
         };
         let _switch = lock(&MOD_SWITCH);
-        for running in [false, true] {
+        for ((what, screen, hide), running) in hides.into_iter().flat_map(|h| [(h, false), (h, true)]) {
             RUNNING.store(running, Ordering::Release);
             make_map_screen(true);
-            for (at, vtable) in [(HEARTS, layout::PLAYER_STATUS_VTABLE), (LOCK_ON, layout::LOCK_ON_VTABLE)] {
+            for (at, vtable) in [(HEARTS, layout::PLAYER_STATUS_VTABLE), (HIDDEN, screen)] {
                 fake::map(at, 0x1000);
                 fake::write_u64(at, vtable);
                 for (i, v) in layout::HUD_PROJECTION_SCALES.into_iter().zip(DRAWN) {
@@ -504,16 +516,16 @@ mod tests {
                 }
             }
             let m = format!("(the mod on: {running})");
-            assert!(drawn(LOCK_ON) && drawn(HEARTS), "nothing hides either {m}");
-            game_core::hud::lock_on::hide(true);
-            let (lock_on, hearts, map) = (drawn(LOCK_ON), drawn(HEARTS), drawn(MAP));
-            game_core::hud::lock_on::hide(false);
-            let lock_on_again = drawn(LOCK_ON);
+            assert!(drawn(HIDDEN) && drawn(HEARTS), "nothing hides either {m}");
+            hide(true);
+            let (hidden, hearts, map) = (drawn(HIDDEN), drawn(HEARTS), drawn(MAP));
+            hide(false);
+            let again = drawn(HIDDEN);
             RUNNING.store(false, Ordering::Release);
-            assert!(!lock_on, "the lock-on's screen undrawn while hidden {m}");
+            assert!(!hidden, "{what} screen undrawn while hidden {m}");
             assert!(hearts, "the hearts drawn all the same {m}");
             assert!(map, "the minimap drawn all the same {m}");
-            assert!(lock_on_again, "drawn again once given back {m}");
+            assert!(again, "{what} drawn again once given back {m}");
         }
     }
 

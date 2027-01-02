@@ -249,6 +249,7 @@ fn features() -> Vec<EngineCallback> {
         crate::action_prompt::ENGINE_CALLBACKS,
         crate::in_play::ENGINE_CALLBACKS,
         crate::roll::ENGINE_CALLBACKS,
+        crate::camera::aim_turn::ENGINE_CALLBACKS,
         crate::render::ENGINE_CALLBACKS,
         crate::output::ENGINE_CALLBACKS,
         crate::map::ENGINE_CALLBACKS,

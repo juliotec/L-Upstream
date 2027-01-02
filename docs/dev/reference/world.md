@@ -43,8 +43,9 @@ it asked (a release store); the step takes each asked slot with a compare-and-sw
 it done; the main thread reads a done answer (an acquire load) and frees the slot. A slot's ask and answer sit behind
 a lock each that the state's owner alone takes, so it is never contended. A ray not answered within 4 frames
 (`RAY_FRAMES`) is cancelled and settles null: an asked slot is freed at once, a casting one is marked dropped for the
-step to free. A stopped mod's rays are let go (`world_gone`). With no ray asked the sites are off, and a step costs its
-flag's load. A mod may ask 64 rays a frame, `ray` and `rayAll` together.
+step to free. A stopped mod's rays are let go (`world_gone`). With no ray asked, nor a shot of Link's for the
+[headset's reticle](headset.md#the-reticle), the sites are off, and a step costs its flag's load. A mod may ask 64 rays a
+frame, `ray` and `rayAll` together.
 
 A coat's shelter map ([the coat](architecture.md#the-coat)) needs thousands of places looked at from above, and no answer
 soon, so it has a hand-over of its own: one batch of columns (`RaysGame::columns_ask`), each a ray for the ground

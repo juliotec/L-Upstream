@@ -179,3 +179,13 @@ has = ["        vkCmdDispatch(cmd, (ow + 7) / 8, (oh + 7) / 8, 1);\n        ster
        "    vkCmdDispatch(cmd, (size[0] + 7) / 8, (size[1] + 7) / 8, 1);\n    stereo::dispatch_right(cmd, layout, 2, w, (size[0] + 7) / 8, (size[1] + 7) / 8);\n",
        "    vkCmdDispatch(cmd, (size[0] + 7) / 8, (size[1] + 7) / 8, 1);\n    stereo::dispatch_right(cmd, layout, 3, w, (size[0] + 7) / 8, (size[1] + 7) / 8);\n"]
 why = "each stand-in for the game's upscale is made for the right eye too"
+
+[[rule]]
+file = "gpu/vk/vk_world_layer.cpp"
+has = ["    const uint32_t n = eyes_to_draw(picture, one, eyes);\n",
+       "models && draw_models(s, cmd, picture, eyes, n);\n",
+       "    for (uint32_t eye = 0; eye < n; eye++) {\n        depth_barrier(cmd, s.depth.image);\n",
+       "        wl::eye_of(eyes[eye].pc, place);\n",
+       "    for (uint32_t eye = 0; eye < n; eye++) {\n        VkRenderingAttachmentInfo ca{"]
+lacks = ["ca.imageView = target", "0, kPushBytes, pc)", "di{s.point, depth_view"]
+why = "the mods' models, and their shapes and labels, have a pass for each eye: its layer, its camera and its depth"

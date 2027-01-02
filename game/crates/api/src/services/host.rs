@@ -356,7 +356,8 @@ pub struct WorldDraw {
     pub color: [f32; 4],
     /// A line's width, in pixels.
     pub width: f32,
-    /// Hidden behind the scene (0), faded (1) or drawn over it (2).
+    /// Hidden behind the scene (0), faded (1), drawn over it (2) or faded only where the scene is well in front (3: the
+    /// reticle's, no mod's).
     pub occlude: u8,
     /// Not drawn past this many metres from the eye (0: no limit).
     pub max_distance: f32,
@@ -423,6 +424,10 @@ pub enum WorldDrawShape {
         size: f32,
         /// Sized in pixels on the screen, not metres in the world.
         pixels: bool,
+        /// Its middle is on its point, not its bottom edge's.
+        centred: bool,
+        /// Its turn about its point in the picture's plane, radians, left positive.
+        turn: f32,
     },
     /// A model of the mod's.
     Model {
@@ -620,6 +625,12 @@ pub trait PadRouteSink: Send + Sync {
 pub trait WorldSink: Send + Sync {
     /// The shapes to draw from the next frame on, in place of the last list.
     fn publish(&self, shapes: &[WorldDraw]);
+    /// Whether what is published is drawn: `false` where the renderer takes no list (a device that cannot draw the world
+    /// layer, the layer switched off), and while it takes it and can draw none of it on its pictures. Asked at most once a
+    /// frame.
+    fn drawn(&self) -> bool {
+        true
+    }
 }
 
 /// The audio mix's output: the host's audio bus, which takes the mods' mixed frames (`hos_audio_bus`).

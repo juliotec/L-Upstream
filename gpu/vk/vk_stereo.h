@@ -6,7 +6,8 @@
 //   the camera  a draw into such images reads the left eye's copy of each buffer with the camera in it (stereo_uniforms.h)
 //   the passes  a pass into such images is recorded once and run twice, by the recorder thread (vk_recorder.h "The echo"): the second
 //               time into the right's, reading what is the right's in place of the left's. So are the dispatches that store into them
-//               (stereo_echo.h); a copy, a clear and the Sharpness are recorded for both (vk_xfer.cpp, vk_sharpen.cpp)
+//               (stereo_echo.h); a copy, a clear, the Sharpness and the mods' world layer are recorded for both (vk_xfer.cpp,
+//               vk_sharpen.cpp, vk_world_layer.cpp)
 // What the right eye reads in place of the left's, the recorder is told in its tables (echo_tables.h): the views in right_views, the
 // copies in the recording's PlaceTable.
 // Off without the Stereo 3D row: then each call returns at one test, and nothing is made. The calls stand without a branch in draw(),

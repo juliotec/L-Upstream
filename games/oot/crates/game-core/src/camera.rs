@@ -29,6 +29,7 @@ use game_api::camera::{Camera, FOLLOW_GONE, LIVE_NS, Last, Look, NEAR_RANGE, Sha
 
 use crate::layout::camera as layout;
 
+pub(crate) mod aim_turn;
 mod arrival;
 pub mod gyro;
 pub mod head;

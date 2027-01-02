@@ -70,7 +70,7 @@ impl FakeWorld {
                         line(at(i), at(i + 1));
                     }
                 }
-                WorldDrawShape::Billboard { at, text, image, background, size, pixels } => {
+                WorldDrawShape::Billboard { at, text, image, background, size, pixels, .. } => {
                     let mut i = base.clone();
                     i["kind"] = json!(if text.is_some() { "text" } else { "quad" });
                     i["a"] = v3(*at);

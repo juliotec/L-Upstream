@@ -50,7 +50,8 @@ struct Quad {
                       // (metres, or px at 1080 lines, a local unit)
     float b[4];       // a line: xyz its to. A billboard: its corners in local units from its point, x0 y0 x1 y1 (y up)
     float uv[4];      // u0 v0 u1 v1 (v down) of its texture
-    float d[4];       // far, fade (metres along the view), unused (a label's depth: its order), unused
+    float d[4];       // far, fade (metres along the view), unused (a label's depth: its order), a billboard's turn about its
+                      // point (radians, left positive)
     uint32_t e[4];    // x: its colour 0xRRGGBBAA (sRGB); y: its flags (kFlag*); z, w: unused
 };
 static_assert(sizeof(Quad) == 80, "the shaders' Quad is 80 bytes");
@@ -131,15 +132,18 @@ inline V4 line_vertex(V4 a, V4 b, int k, float width, float px_scale, float w, f
 
 /// A billboard's vertex k: its point's clip position c with its corner (local units x0..x1, y0..y1, y up) offset in the
 /// camera's plane. In metres (pixels false): scale metres a unit, through the projection's own scale (p00, p11), so it
-/// shrinks with distance; in pixels: scale px (at 1080 lines) a unit, on the screen. Degenerate when its point is behind
-inline V4 quad_vertex(V4 c, const float rect[4], int k, float scale, bool pixels, float p00, float p11, float px_scale,
+/// shrinks with distance; in pixels: scale px (at 1080 lines) a unit, on the screen. turn: its corners turned about the point
+/// (radians, left positive). Degenerate when its point is behind
+inline V4 quad_vertex(V4 c, const float rect[4], int k, float scale, bool pixels, float turn, float p00, float p11, float px_scale,
                       float w, float h, float* dist, float uv_out[2], const float uv[4]) {
     float qx, qy;
     corner(k, qx, qy);
     uv_out[0] = uv[0] + (uv[2] - uv[0]) * qx, uv_out[1] = uv[1] + (uv[3] - uv[1]) * qy;
     if (c.w < kNear) return *dist = 0, V4{2, 2, 0, 1};
     // (qy 0 is the quad's top: its uv's v0, its rect's y1)
-    const float lx = rect[0] + (rect[2] - rect[0]) * qx, ly = rect[3] + (rect[1] - rect[3]) * qy;
+    const float ux = rect[0] + (rect[2] - rect[0]) * qx, uy = rect[3] + (rect[1] - rect[3]) * qy;
+    const float cs = std::cos(turn), sn = std::sin(turn);
+    const float lx = cs * ux - sn * uy, ly = sn * ux + cs * uy;
     float ox, oy;
     if (pixels) ox = lx * scale * px_scale / (w * 0.5f) * c.w, oy = ly * scale * px_scale / (h * 0.5f) * c.w;
     else ox = lx * scale * p00, oy = ly * scale * p11;
@@ -166,10 +170,18 @@ inline float bias(float dist) { return 0.05f + 0.004f * dist; }
 /// The scene at the fragment's pixel (its view distance, from the depth there through world_depth.h's model: +inf for the
 /// far plane) is in front of the fragment (its own view distance)
 inline bool behind_scene(float scene, float dist) { return scene < dist - bias(dist); }
+/// The same for LSVK_WORLD_OCCLUDE_FADE_WELL: how much nearer the scene must be there (metres). It covers only from nearer than
+/// a third of the distance: the ground a shot can land on, level or falling away by 45 degrees, is never that near at the
+/// reticle's lower edge (tests/world/world_layer.cpp has the sums; half the distance is too much for the largest one)
+inline float well_before(float dist) { return dist * 2.0f / 3.0f; }
+/// The scene is in front of the fragment by what its mode asks
+inline bool behind_scene(int mode, float scene, float dist) {
+    return mode == LSVK_WORLD_OCCLUDE_FADE_WELL ? scene < dist - well_before(dist) : behind_scene(scene, dist);
+}
 /// The fragment's alpha by its mode, where the scene is in front of it or not
 inline float occluded_alpha(int mode, bool behind) {
     if (!behind || mode == LSVK_WORLD_OCCLUDE_NONE) return 1.0f;
-    return mode == LSVK_WORLD_OCCLUDE_FADE ? kFadeAlpha : 0.0f;
+    return mode == LSVK_WORLD_OCCLUDE_HIDE ? 0.0f : kFadeAlpha;
 }
 /// The scene's depth texel under a picture pixel: the scene fills the picture (the upscale stretches it whole)
 inline void scene_texel(float px, float py, float pic_w, float pic_h, float scene_w, float scene_h, int* tx, int* ty) {
@@ -246,7 +258,7 @@ inline void layout_text(const char* s, size_t n, const Glyph* glyphs, float atla
 /// The host's list as quads (the shaders' array), grouped by texture: each group's first quad and count, in out_groups as
 /// (texture, first, count); texture 0 none, 1 the font, 2 + i the list's image i. An image's quad is as wide as its shape
 /// (w / h of its height); a text's letters and its background are quads of the same point. glyphs NULL: no font (texts
-/// are left out). At most LSVK_WORLD_ITEMS quads
+/// are left out). At most LSVK_WORLD_ITEMS quads, and the headset's reticle's beside them
 struct Group {
     uint32_t texture, first, count;
 };
@@ -257,17 +269,19 @@ inline void build(const LsVkWorldList& l, const Glyph* glyphs, float atlas_w, fl
     std::vector<std::vector<Quad>> by(ntex);
     std::vector<LetterQuad> letters;
     size_t total = 0;
+    bool mark = false;   // (the item is the reticle's: at most LSVK_WORLD_MARK_ITEMS are)
     const auto push = [&](uint32_t tex, const Quad& q) {
-        if (total >= (size_t)LSVK_WORLD_ITEMS) return;
-        by[tex].push_back(q), total++;
+        if (!mark && total >= (size_t)LSVK_WORLD_ITEMS) return;
+        by[tex].push_back(q), total += !mark;
     };
     for (uint32_t i = 0; i < l.nitems; i++) {
         const LsVkWorldItem& it = l.items[i];
+        mark = it.occlude == LSVK_WORLD_OCCLUDE_FADE_WELL;
         Quad q;
         std::memset(&q, 0, sizeof q);
         q.d[0] = it.far_m, q.d[1] = it.fade_m;
         q.e[0] = it.color;
-        const uint32_t occ = (uint32_t)(it.occlude <= LSVK_WORLD_OCCLUDE_NONE ? it.occlude : 0) << kOccludeShift;
+        const uint32_t occ = (uint32_t)(it.occlude <= LSVK_WORLD_OCCLUDE_FADE_WELL ? it.occlude : 0) << kOccludeShift;
         std::memcpy(q.a, it.a, sizeof it.a);
         if (it.kind == LSVK_WORLD_LINE) {
             q.a[3] = it.size;
@@ -277,6 +291,7 @@ inline void build(const LsVkWorldList& l, const Glyph* glyphs, float atlas_w, fl
             continue;
         }
         const uint32_t px = it.pixels ? (uint32_t)kPixels : 0u;
+        q.d[3] = it.turn;
         if (it.kind == LSVK_WORLD_QUAD) {
             float aspect = 1;
             uint32_t tex = 0;
@@ -285,9 +300,10 @@ inline void build(const LsVkWorldList& l, const Glyph* glyphs, float atlas_w, fl
                 if (im.state != LSVK_UI_IMAGE_READY || !im.w || !im.h) continue;
                 aspect = (float)im.w / (float)im.h, tex = 1 + it.image;
             }
-            // (a unit is the height: scale = size, corners -aspect/2..aspect/2 by 0..1)
+            // (a unit is the height: scale = size, corners -aspect/2..aspect/2 by 0..1, centred: by -1/2..1/2)
+            const float low = it.centred ? -0.5f : 0.0f;
             q.a[3] = it.size;
-            q.b[0] = -aspect * 0.5f, q.b[1] = 0, q.b[2] = aspect * 0.5f, q.b[3] = 1;
+            q.b[0] = -aspect * 0.5f, q.b[1] = low, q.b[2] = aspect * 0.5f, q.b[3] = low + 1;
             q.uv[0] = 0, q.uv[1] = 0, q.uv[2] = 1, q.uv[3] = 1;
             q.e[1] = kFlagQuad | occ | px | (tex ? kTexImage : kTexNone);
             push(tex, q);
@@ -296,6 +312,10 @@ inline void build(const LsVkWorldList& l, const Glyph* glyphs, float atlas_w, fl
         if (it.kind != LSVK_WORLD_TEXT_ITEM || !glyphs || !line_h || it.text + (uint64_t)it.text_len > l.ntext) continue;
         float box[4];
         layout_text(l.text + it.text, it.text_len, glyphs, atlas_w, atlas_h, line_h, ascent, letters, box);
+        if (it.centred) {
+            box[1] -= line_h * 0.5f, box[3] -= line_h * 0.5f;
+            for (LetterQuad& lq : letters) lq.rect[1] -= line_h * 0.5f, lq.rect[3] -= line_h * 0.5f;
+        }
         const float scale = it.size / line_h;   // (size is the line's height: a unit is one of the font's px)
         q.a[3] = scale;
         if (it.background) {   // (a margin of a quarter of the line around it, behind the letters: drawn first)

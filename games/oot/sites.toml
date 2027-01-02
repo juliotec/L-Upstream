@@ -5635,6 +5635,155 @@ builds.e0f3ccfa = { data = 0x84b6dfc0 }
 name = "camera.gyroGlobalStep"
 builds.e0f3ccfa = { data = 0x84d61fc8 }
 
+# The hookshot's aim check, just after the game updated it, while a mark for the shot is drawn (game_core::shot_mark)
+[[site]]
+name = "shots.hookshotAim"
+doc = "The hookshot's aim check was updated (x19 the check)"
+at = "before"
+shape = "event"
+thread = "worker"
+args = ["x19:ptr:check"]
+signature_offset = 0xf8
+signature = "f9400268 aa1303e0 f9402108 d63f0100 79412a77 f9000bf3"   # (ldr x8, [x19]; mov x0, x19; ldr x8, [x8, #0x40]; blr x8; ldrh w23, [x19, #0x94]; str x19, [sp, #0x10])
+builds.e0f3ccfa = { fn = "f_80629fa0", offset = 0x108 }
+
+# Link's body while he aims is turned by the back row of the drawn view's matrix, here just loaded: with the headset's head
+# on the camera he is given the game camera's own (game_core::camera::aim_turn). The first two functions are the same word
+# for word: what tells them apart is their last branch with what stands after it.
+[[site]]
+name = "player.aimTurn"
+engine = "hos_site_player_aim_turn"
+doc = "The way Link is turned to while he aims was read from the drawn view: its back row"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:backX", "s1:f32:backY", "s2:f32:backZ"]
+signature_offset = 0xb0
+signature = "17ffffe0 00000000 00000000 00000000 90000008/9f00001f 2a1f03e3"   # (b; the padding; the next function's adrp x8, *; mov w3, wzr)
+builds.e0f3ccfa = { fn = "f_830395d0", offset = 0x24 }   # (the first fneg)
+
+[[site]]
+name = "player.aimTurnOther"
+engine = "hos_site_player_aim_turn_other"
+doc = "As player.aimTurn, in the function one of his aiming moves has for itself"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:backX", "s1:f32:backY", "s2:f32:backZ"]
+signature_offset = 0xb0
+signature = "17ffffe0 00000000 00000000 00000000 bd400022"   # (b; the padding; the next function's ldr s2, [x1])
+builds.e0f3ccfa = { fn = "f_830396a0", offset = 0x24 }   # (the first fneg)
+
+[[site]]
+name = "player.aimTurnPoint"
+engine = "hos_site_player_aim_turn_point"
+doc = "Link is turned to the point he aims at, moved along the drawn view: its back row was read"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:backX", "s1:f32:backY", "s3:f32:backZ"]
+signature_offset = 0x8c
+signature = "2d450500 bd403103 1e240802 1e240821 1e240860"   # (ldp s0, s1, [x8, #0x28]; ldr s3, [x8, #0x30]; fmul s2, s0, s4; fmul s1, s1, s4; fmul s0, s3, s4)
+builds.e0f3ccfa = { fn = "f_830394d0", offset = 0x94 }   # (the first fmul)
+
+[[site]]
+name = "player.aimPoint"
+engine = "hos_site_player_aim_point"
+doc = "The point Link aims at is about to be looked for along the drawn view: its back row was read"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:backX", "s3:f32:backY", "s4:f32:backZ"]
+signature_offset = 0x64
+signature = "2d450d00 bd403104 bd404109 1e214002"   # (ldp s0, s3, [x8, #0x28]; ldr s4, [x8, #0x30]; ldr s9, [x8, #0x40]; fneg s2, s0)
+builds.e0f3ccfa = { fn = "f_830375b0", offset = 0x70 }   # (the first fneg)
+
+# The same for what else of his follows that row while he aims: how steeply he is bent to a bow's shot, the point ahead he
+# is bent to for the boomerang (found in two places of one function), the point his head looks at, and the line that
+# frightens who he aims at (two functions).
+[[site]]
+name = "player.aimWaist"
+engine = "hos_site_player_aim_waist"
+doc = "How steeply Link's body is bent to his shot is about to be held to the drawn view's: its back row was read"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["s1:f32:backX", "s2:f32:backY", "s7:f32:backZ"]
+signature_offset = 0x614
+signature = "f9400508 2d450901 bd403107"   # (ldr x8, [x8, #8]; ldp s1, s2, [x8, #0x28]; ldr s7, [x8, #0x30])
+builds.e0f3ccfa = { fn = "f_82e98d00", offset = 0x620 }   # (the first fneg)
+
+[[site]]
+name = "player.aimThrow"
+engine = "hos_site_player_aim_throw"
+doc = "The point ahead of the drawn view Link is bent to while he aims the boomerang: its back row was read"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:backX", "s1:f32:backY", "s2:f32:backZ"]
+signature_offset = 0x4c8
+signature = "1f069442 14000145 39402688"   # (fmsub s2, s2, s6, s5; b; ldrb w8, [x20, #9])
+builds.e0f3ccfa = { fn = "f_82e98d00", offset = 0x4c0 }   # (the first fmsub)
+
+[[site]]
+name = "player.aimThrowOther"
+engine = "hos_site_player_aim_throw_other"
+doc = "As player.aimThrow, where the function finds it with a target marked"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:backX", "s1:f32:backY", "s2:f32:backZ"]
+signature_offset = 0xbf8
+signature = "1f069442 1400002b 91026360"   # (fmsub s2, s2, s6, s5; b; add x0, x27, #0x98)
+builds.e0f3ccfa = { fn = "f_82e98d00", offset = 0xbf0 }   # (the first fmsub)
+
+[[site]]
+name = "player.aimLook"
+engine = "hos_site_player_aim_look"
+doc = "The point ahead of the drawn view Link's head looks at, an item ready (x19 Link's data): its back row was read"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:data", "s0:f32:backX", "s2:f32:backY", "s3:f32:backZ"]
+signature_offset = 0xad0
+signature = "f9400508 1e269007 2d450900"   # (ldr x8, [x8, #8]; fmov s7, #20.0; ldp s0, s2, [x8, #0x28])
+builds.e0f3ccfa = { fn = "f_82e9a070", offset = 0xae8 }   # (the first fmsub)
+
+[[site]]
+name = "player.aimTerror"
+engine = "hos_site_player_aim_terror"
+doc = "The point ahead of the drawn view that frightens who Link aims at: its back row was read"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["s3:f32:backX", "s4:f32:backY", "s6:f32:backZ"]
+signature_offset = 0x8014
+signature = "f9400508 1e369007 2d451103"   # (ldr x8, [x8, #8]; fmov s7, #-20.0; ldp s3, s4, [x8, #0x28])
+builds.e0f3ccfa = { fn = "f_804caa80", offset = 0x802c }   # (the first fmul)
+
+[[site]]
+name = "player.aimTerrorLine"
+engine = "hos_site_player_aim_terror_line"
+doc = "The line along the drawn view, from beside Link, that frightens who he aims at: its back row was read"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["s7:f32:backX", "s17:f32:backY", "s18:f32:backZ"]
+signature_offset = 0x20
+signature = "f9400508 2d454507 bd403112"   # (ldr x8, [x8, #8]; ldp s7, s17, [x8, #0x28]; ldr s18, [x8, #0x30])
+builds.e0f3ccfa = { fn = "f_830457a0", offset = 0x34 }   # (the first fneg)
+
+# the line a shot is aimed along (game_core::shot_line)
+[[location]]
+name = "shots.cameraHolder"       # (the slot of the pointer to the holder of the aim camera's link, as f_82bafa80 loads it)
+builds.e0f3ccfa = { data = 0x84c9e888 }
+[[location]]
+name = "shots.cameraVtable"       # (the aim camera part's class)
+builds.e0f3ccfa = { data = 0x84b6e500 }
+[[location]]
+name = "shots.bowParamVtable"     # (the bow's and the slingshot's parameters' class, BowParam)
+builds.e0f3ccfa = { data = 0x84b5cda0 }
+
 # the screen fade (game_core::call::fade): the UI layout the flows' EventEventFadeOut / EventEventFadeIn steps play
 [[location]]
 name = "fade.uiManager"           # (the slot of the UI manager's holder: the manager is at [[this]])

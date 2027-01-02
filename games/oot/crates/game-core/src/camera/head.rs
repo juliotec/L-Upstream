@@ -16,6 +16,8 @@
 //!   (`host_sys::info::headset_drawn`), whose next present's picture is that pose's. The headset then shows the picture
 //!   posed where that head was, and the runtime turns it to where the head is.
 //!
+//! - **Link's aim**: the game turns and bends his body by this view while he aims; he is given the game camera's own way
+//!   ([`super::aim_turn`]).
 //! - **Steady decisions**: while the head drives camera zero it asks for them ([`super::steady`]): model detail by
 //!   distance and the sun's nearest shadow map steady (the Detail and Shadows mods).
 //! - **Move direction**: the game moves Link by the view drawn, so with the head on it the stick follows the head; each
@@ -51,6 +53,8 @@ pub struct Decision {
     pub pose: u64,
     /// The view matrix written, as the f32s' bits (a fill's copy is found bit for bit).
     pub matrix: [u32; 12],
+    /// The back row of the matrix the game built, before the head went on it, as the f32s' bits.
+    pub own_back: [u32; 3],
     /// The head changed the game's matrix (not with no head, nor with one that left it bit for bit the same).
     pub turned: bool,
 }
@@ -235,6 +239,11 @@ fn bits(m: &[f32; 12]) -> [u32; 12] {
     m.map(f32::to_bits)
 }
 
+/// A view matrix's back row (the way it looks away from), as the f32s' bits.
+fn back_of(m: &[u32; 12]) -> [u32; 3] {
+    [m[8], m[9], m[10]]
+}
+
 /// The decision `d` kept (the oldest let go).
 fn keep(r: &mut Record, d: Decision) {
     let at = r.next % RING;
@@ -247,6 +256,40 @@ fn newest(r: &Record) -> Option<Decision> {
     r.ring[(r.next + RING - 1) % RING]
 }
 
+/// The view drawn while the head drives the camera.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Drawn {
+    /// Where it is drawn from: the middle between the eyes.
+    pub(crate) eye: [f32; 3],
+    /// Its right, a unit vector.
+    pub(crate) right: [f32; 3],
+    /// Its up, a unit vector.
+    pub(crate) up: [f32; 3],
+}
+
+fn drawn_of(d: Decision) -> Option<Drawn> {
+    let m = f32s(&d.matrix);
+    let row = |r: usize| [m[4 * r], m[4 * r + 1], m[4 * r + 2]];
+    let eye = core::array::from_fn(|i| -(0..3).map(|r| row(r)[i] * m[4 * r + 3]).sum::<f32>());
+    (d.pose != 0 && m.iter().all(|v| v.is_finite())).then(|| Drawn { eye, right: row(0), up: row(1) })
+}
+
+/// The newest view the head drove, `None` while the picture is the game's own camera's (the View is not Third person, no
+/// head, a movie, the title, a load).
+pub(crate) fn drawn() -> Option<Drawn> {
+    if !third_person() {
+        return None;
+    }
+    drawn_of(newest(&lock())?)
+}
+
+/// A view kept as the newest drawn, for a neighbour's tests.
+#[cfg(test)]
+pub(crate) fn draw_for_tests(pose: u64, matrix: &[f32; 12]) {
+    let matrix = bits(matrix);
+    keep(&mut lock(), Decision { pose, matrix, own_back: back_of(&matrix), turned: pose != 0 });
+}
+
 /// The pose a fill's draw view `matrix` was drawn with: the newest decision it is bit for bit (`Some(pose)`, 0 the game's
 /// own), and whether that is the newest one; `None` when it is none of them (another view's record).
 #[must_use]
@@ -255,6 +298,28 @@ fn find(r: &Record, matrix: &[u32; 12]) -> Option<(u64, bool)> {
         let at = (r.next + RING - back) % RING;
         r.ring[at].filter(|d| d.matrix == *matrix).map(|d| (d.pose, back == 1))
     })
+}
+
+/// [`own_back`] in `r`: the newest decision with that row has the word, and one the head left as it was says it is the
+/// game's own, whatever an older one wrote.
+#[must_use]
+fn own_back_in(r: &Record, row: [f32; 3]) -> Option<[f32; 3]> {
+    let row = row.map(f32::to_bits);
+    (1..=RING)
+        .filter_map(|back| r.ring[(r.next + RING - back) % RING])
+        .find(|d| back_of(&d.matrix) == row)
+        .filter(|d| d.turned)
+        .map(|d| d.own_back.map(f32::from_bits))
+}
+
+/// For a view matrix's back row the game has just read: the game camera's own at the same update, when `row` is bit for bit
+/// one the head wrote. `None`: it is not the head's (the View is not Third person, no head, another camera's view).
+#[must_use]
+pub(super) fn own_back(row: [f32; 3]) -> Option<[f32; 3]> {
+    if !ON.load(Ordering::Relaxed) {
+        return None;
+    }
+    own_back_in(&lock(), row)
 }
 
 /// Whether no fill has found a camera update since the last line, when one should have: a fill comes a frame or two after
@@ -278,9 +343,10 @@ fn decide(
     if let Some(d) = newest.filter(|d| d.turned && d.matrix == bits(game) && head.is_some()) {
         return (None, d);
     }
+    let own_back = back_of(&bits(game));
     match head.and_then(|h| on_head(game, h.turn, h.place).map(|m| (h.pose, m))) {
-        Some((pose, m)) => (Some(m), Decision { pose, matrix: bits(&m), turned: bits(&m) != bits(game) }),
-        None => (None, Decision { pose: 0, matrix: bits(game), turned: false }),
+        Some((pose, m)) => (Some(m), Decision { pose, matrix: bits(&m), own_back, turned: bits(&m) != bits(game) }),
+        None => (None, Decision { pose: 0, matrix: bits(game), own_back, turned: false }),
     }
 }
 
@@ -557,15 +623,15 @@ mod tests {
         };
         let a = bits(&game());
         let b = bits(&on_head(&game(), about([0.0, 1.0, 0.0], 5.0), [0.0; 3]).expect("a view"));
-        keep(&mut r, Decision { pose: 0, matrix: a, turned: false });
-        keep(&mut r, Decision { pose: 7, matrix: b, turned: true });
+        keep(&mut r, Decision { pose: 0, matrix: a, own_back: back_of(&a), turned: false });
+        keep(&mut r, Decision { pose: 7, matrix: b, own_back: back_of(&a), turned: true });
         assert_eq!(find(&r, &b), Some((7, true)), "the newest decision's matrix: its pose, the newest");
         assert_eq!(find(&r, &a), Some((0, false)), "the one before: the game's own (pose 0), an older one");
         let mut other = a;
         other[3] ^= 1;
         assert_eq!(find(&r, &other), None, "a matrix one bit off is another view's: none");
         for p in 8..8 + RING as u64 {
-            keep(&mut r, Decision { pose: p, matrix: [p as u32; 12], turned: true });
+            keep(&mut r, Decision { pose: p, matrix: [p as u32; 12], own_back: back_of(&a), turned: true });
         }
         assert_eq!(find(&r, &b), None, "a decision past the ring is let go");
     }
@@ -587,7 +653,8 @@ mod tests {
         assert!(!asks_steady(&game_only), "no head: expected no ask, seen one");
         let (_, headed) = decide(&game(), Some(&head(41, 20.0)), None);
         assert!(asks_steady(&headed), "the head on camera zero (pose 41): expected an ask, seen none");
-        let at_rest = Decision { pose: 43, matrix: bits(&game()), turned: false };
+        let own = bits(&game());
+        let at_rest = Decision { pose: 43, matrix: own, own_back: back_of(&own), turned: false };
         assert!(
             asks_steady(&at_rest),
             "a head at rest that left the game's matrix bit for bit (pose 43): expected an ask"
@@ -604,7 +671,7 @@ mod tests {
         assert_eq!(write, None, "no head: expected the view left as it is, seen a write");
         assert_eq!(
             d,
-            Decision { pose: 0, matrix: bits(&game()), turned: false },
+            Decision { pose: 0, matrix: bits(&game()), own_back: back_of(&bits(&game())), turned: false },
             "no head: expected the game's matrix as pose 0"
         );
     }
@@ -615,12 +682,102 @@ mod tests {
         let m = write.expect("a head: expected the head's view written");
         assert_eq!(
             d,
-            Decision { pose: 41, matrix: bits(&m), turned: true },
+            Decision { pose: 41, matrix: bits(&m), own_back: back_of(&bits(&game())), turned: true },
             "the decision is the pose and the matrix written"
         );
         // (on the game's camera looking 15 degrees down a head turn of 20 turns it atan(tan 20 / cos 15) round the world's up)
         let want = ((20.0 * DEG).tan() / (15.0 * DEG).cos()).atan().to_degrees();
         close(turned(&game(), &m).0, want, "written turned left by the head, degrees");
+    }
+
+    #[test]
+    fn the_view_drawn_is_told_only_while_the_head_drives_it() {
+        let (_, d) = decide(&game(), Some(&head(41, 20.0)), None);
+        let seen = drawn_of(d).expect("a pose: the view drawn");
+        for (eye, want) in seen.eye.into_iter().zip(eye_of(&f32s(&d.matrix))) {
+            close(f64::from(eye), want, "its eye");
+        }
+        assert_eq!(seen.right, core::array::from_fn(|i| f32::from_bits(d.matrix[i])), "its right, the first row");
+        let (_, own) = decide(&game(), None, None);
+        assert_eq!(drawn_of(own), None, "the game's own camera: none");
+    }
+
+    #[test]
+    fn a_row_the_head_wrote_gives_the_game_cameras_way_at_the_same_update() {
+        let back = |m: &[f32; 12]| [m[8], m[9], m[10]];
+        let mut r = Record {
+            ring: [None; RING],
+            next: 0,
+            said_at: 0,
+            why_not: "",
+            fills_newest: 0,
+            fills_older: 0,
+            updates: 0,
+        };
+        // (the game's camera turns between two updates, the head turned 20 degrees and then 60)
+        let (one, two) = (game(), debug::view_matrix([10.0, 2.0, -5.0], debug::view_axes(75.0 * DEG, 0.0)));
+        let (drawn_one, d) = decide(&one, Some(&head(41, 20.0)), None);
+        keep(&mut r, d);
+        let (drawn_two, d) = decide(&two, Some(&head(42, 60.0)), Some(d));
+        keep(&mut r, d);
+        let (drawn_one, drawn_two) = (drawn_one.expect("written"), drawn_two.expect("written"));
+        close(turned(&two, &drawn_two).0, 60.0, "the case itself: the head looks to the side, degrees");
+        assert_eq!(own_back_in(&r, back(&drawn_two)), Some(back(&two)), "the newest update's: its own camera's way");
+        assert_eq!(own_back_in(&r, back(&drawn_one)), Some(back(&one)), "the one before: its own, not the newest's");
+        // (the site run again over the head's matrix keeps the way the game's camera had)
+        let (_, again) = decide(&drawn_two, Some(&head(43, 10.0)), Some(d));
+        keep(&mut r, again);
+        assert_eq!(own_back_in(&r, back(&drawn_two)), Some(back(&two)), "the same update again: the same way");
+    }
+
+    /// The head looks to the side, then the tracking drops as the game's camera comes to look exactly that way: the row is
+    /// the game's own now, and his aim is not sent back to where the camera looked before.
+    #[test]
+    fn a_row_the_head_wrote_once_is_the_games_own_when_its_camera_looks_that_way_later() {
+        let back = |m: &[f32; 12]| [m[8], m[9], m[10]];
+        let mut r = Record {
+            ring: [None; RING],
+            next: 0,
+            said_at: 0,
+            why_not: "",
+            fills_newest: 0,
+            fills_older: 0,
+            updates: 0,
+        };
+        let (drawn, turned) = decide(&game(), Some(&head(41, 20.0)), None);
+        let drawn = drawn.expect("written");
+        keep(&mut r, turned);
+        assert_eq!(own_back_in(&r, back(&drawn)), Some(back(&game())), "the head's row: the camera's own way");
+        let (write, lost) = decide(&drawn, None, Some(turned));
+        assert_eq!((write, lost.pose, lost.turned), (None, 0, false), "the case itself: no head, the same row");
+        keep(&mut r, lost);
+        assert_eq!(own_back_in(&r, back(&drawn)), None, "the newest with that row is the game's own: expected none");
+        // (the head back, looking to the side of that: its row has the camera's new way)
+        let (again, d) = decide(&drawn, Some(&head(42, 30.0)), Some(lost));
+        keep(&mut r, d);
+        assert_eq!(own_back_in(&r, back(&again.expect("written"))), Some(back(&drawn)));
+    }
+
+    #[test]
+    fn a_row_the_head_did_not_write_gives_none() {
+        let back = |m: &[f32; 12]| [m[8], m[9], m[10]];
+        let mut r = Record {
+            ring: [None; RING],
+            next: 0,
+            said_at: 0,
+            why_not: "",
+            fills_newest: 0,
+            fills_older: 0,
+            updates: 0,
+        };
+        assert_eq!(own_back_in(&r, back(&game())), None, "no camera update yet: expected none");
+        keep(&mut r, decide(&game(), None, None).1);
+        assert_eq!(own_back_in(&r, back(&game())), None, "no head on the camera: expected none");
+        let (_, d) = decide(&game(), Some(&head(41, 20.0)), None);
+        keep(&mut r, d);
+        let mut other = back(&f32s(&d.matrix));
+        other[0] = f32::from_bits(other[0].to_bits() ^ 1);
+        assert_eq!(own_back_in(&r, other), None, "a row one bit off is another camera's: expected none");
     }
 
     #[test]

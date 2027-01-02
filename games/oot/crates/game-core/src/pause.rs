@@ -480,6 +480,12 @@ pub fn hud_hidden() -> bool {
     HUD_HIDDEN.load(Ordering::Relaxed)
 }
 
+/// The HUD held hidden or not, for a neighbour's tests.
+#[cfg(test)]
+pub(crate) fn hide_hud_for_tests(on: bool) {
+    HUD_HIDDEN.store(on, Ordering::Relaxed);
+}
+
 /// Whether the 2D layer is let go while a mod hides the HUD, for a conversation's log ([`hud_screen_updated`]) or the
 /// game's skip prompt over a mod's scene: what the HUD draws on it meanwhile is left undrawn screen by screen (the
 /// widescreen mod's wrap), on any thread.

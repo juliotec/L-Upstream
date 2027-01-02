@@ -44,6 +44,21 @@ impl Element {
     }
 }
 
+/// Where the shot the player aims would land, for a mark drawn in the world there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShotMark {
+    /// The place, no nearer to the eye than a mark is easy to look at.
+    pub at: [f32; 3],
+    /// How far that is from the eye drawn from, in metres.
+    pub away: f32,
+    /// The drawn picture's right, a unit vector.
+    pub right: [f32; 3],
+    /// The drawn picture's up, a unit vector.
+    pub up: [f32; 3],
+    /// How much ammunition is left for it, where the game says so beside its own mark.
+    pub ammo: Option<u32>,
+}
+
 /// A game's HUD. Main thread, but for [`HudGame::shown`] and [`HudGame::icon`].
 pub trait HudGame: Send + Sync {
     /// Whether this build of the game can hide it.
@@ -66,6 +81,15 @@ pub trait HudGame: Send + Sync {
     fn element(&self, _element: Element, _visible: Option<bool>) {}
     /// Each frame. `hidden`: a mod has all of it hidden.
     fn frame(&self, _main: &MainThread, _hidden: bool) {}
+    /// Each frame while a mark for the player's shot is wanted in the headset's Third person, and once more with `on`
+    /// false as it no longer is: where it belongs now. While it can be shown, the game's own flat mark is hidden.
+    fn shot_mark(&self, _main: &MainThread, _on: bool) -> Option<ShotMark> {
+        None
+    }
+    /// The player aims what [`HudGame::shot_mark`] marks, wanted or not.
+    fn shot_aimed(&self) -> bool {
+        false
+    }
     /// Where the centre of a hidden shortcut's picture would be, across and down the game's picture (0 to 1).
     fn icon(&self, _direction: Direction) -> Option<[f32; 2]> {
         None

@@ -8,9 +8,9 @@
 #include <cstddef>
 
 #if UINTPTR_MAX == 0xFFFFFFFFFFFFFFFFu
-static_assert(sizeof(GameWorldDraw) == 128 && offsetof(GameWorldDraw, a) == 16 && offsetof(GameWorldDraw, color) == 60 &&
-                  offsetof(GameWorldDraw, pixels) == 92 && offsetof(GameWorldDraw, text) == 96 &&
-                  offsetof(GameWorldDraw, image_id) == 120 && sizeof(GameWorldList) == 24,
+static_assert(sizeof(GameWorldDraw) == 136 && offsetof(GameWorldDraw, a) == 16 && offsetof(GameWorldDraw, color) == 60 &&
+                  offsetof(GameWorldDraw, pixels) == 92 && offsetof(GameWorldDraw, text) == 104 &&
+                  offsetof(GameWorldDraw, image_id) == 128 && sizeof(GameWorldList) == 24,
               "GameWorldDraw as game/crates/longshot-game/src/world.rs lays it out");
 #endif
 
@@ -81,6 +81,16 @@ TEST_CASE("world_list") {
     const LsVkWorldItem& last = out.l.items[12 + LSVK_WORLD_CIRCLE_SEGMENTS];
     check(round && near(last.b[0], first.a[0]) && near(last.b[2], first.a[2]), "a circle: 48 segments on the ground, closed");
 
+    v.clear();
+    for (uint32_t mode : {3u, 4u}) {
+        v.push_back(draw(GAME_WORLD_LINE));
+        v.back().b[0] = 1, v.back().occlude = mode;
+    }
+    gl = list_of(v);
+    world_list::make(&gl, 2, store, out);
+    check(out.l.nitems == 2 && out.l.items[0].occlude == LSVK_WORLD_OCCLUDE_FADE_WELL && out.l.items[1].occlude == LSVK_WORLD_OCCLUDE_HIDE,
+          "occlude 3 is the reticle's fade, 4 is unknown: hide");
+
     // ---- billboards: a text, a square, an image ----
     v.clear();
     GameWorldDraw text = draw(GAME_WORLD_BILLBOARD);
@@ -119,7 +129,7 @@ TEST_CASE("world_list") {
           "an image a list names again: not copied again, its id the same");
     world_list::make(nullptr, 5, store, out);
     check(store.images.empty(), "an image no list names: let go");
-    image.image_id = 78;
+    image.image_id = 78, image.centred = 1, image.turn = 0.25f;
     v.assign(1, image);
     gl = list_of(v, 3);
     world_list::make(&gl, 6, store, out);
@@ -130,6 +140,11 @@ TEST_CASE("world_list") {
     std::vector<world_layer::Group> groups;
     world_layer::build(out.l, nullptr, 0, 0, 48, 0, quads, groups);
     check(quads.size() == 1 && groups.size() == 1 && groups[0].texture == 2, "world_layer::build takes the list: the image's group");
+    check(quads[0].b[1] == -0.5f && quads[0].b[3] == 0.5f && quads[0].d[3] == 0.25f, "a centred billboard: its middle on its point, its turn kept");
+    v[0].centred = 0, v[0].turn = NAN;
+    world_list::make(&gl, 7, store, out);
+    world_layer::build(out.l, nullptr, 0, 0, 48, 0, quads, groups);
+    check(quads[0].b[1] == 0 && quads[0].b[3] == 1 && quads[0].d[3] == 0, "not centred: it stands on its point; a turn that is no number is none");
 
     // ---- left out ----
     v.clear();

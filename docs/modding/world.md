@@ -178,6 +178,7 @@ To look like part of the game, a thing has to be a game actor.
 - After the upscaler (DLSS, FSR, XeSS, the game's own network or Off), at the output's size, so lines and letters stay
   sharp; under the mods' screen effects after the upscale (a colour grade applies to them too) and the game's HUD. Frame
   generation's made frames carry them.
+- In a headset with Stereo 3D on, in both eyes, each from its own place: a shape is as far away as the thing it stands on.
 - Tested against the scene's depth pixel by pixel. A line lying on the ground or a billboard standing on it is not hidden
   by the ground under it: a small bias, more far away.
 - With `<World>` of `longshot/ui`, a mod's UI can stand in the world too: a whole layout (a name and a health bar) over

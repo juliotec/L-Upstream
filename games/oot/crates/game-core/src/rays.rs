@@ -47,6 +47,7 @@ use crate::layout::rays as layout;
 use crate::locations::Location;
 use crate::lock;
 use crate::mem;
+use crate::rules::Reads;
 
 /// The two step sites the rays are cast at.
 const SITES: [&str; 2] = ["physics.stepped", "physics.steppedOther"];
@@ -59,6 +60,27 @@ const fn layers(kind: Kind) -> u64 {
         Kind::Character => layout::LAYERS_CHARACTER,
         Kind::Player => layout::LAYERS_PLAYER,
         Kind::Water => layout::LAYERS_WATER,
+    }
+}
+
+/// What a query may hit, and as what it is cast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Filter {
+    /// These entity layers, as the game's ground check casts its ray: the mods' rays.
+    Layers(u64),
+    /// The game's own filter for the point a shot is aimed at ([`layout::PRESET_WEAPON`]), cast on the layer `own`.
+    /// `inside`: a body the ray starts in is hit at once.
+    Weapon { own: u32, inside: bool },
+}
+
+impl Filter {
+    /// The filter of a shot's rays, but for the boomerang's last.
+    const SHOT: Self = Self::Weapon { own: layout::WEAPON_LAYER, inside: false };
+    /// The filter of the boomerang's last ray.
+    const THROWN: Self = Self::Weapon { own: layout::WEAPON_LAYER_THROWN, inside: true };
+
+    fn hits_nothing(self) -> bool {
+        self == Self::Layers(0)
     }
 }
 
@@ -113,12 +135,13 @@ pub fn body_handle(body: u64) -> u64 {
 
 /// An actor's bodies: its main rigid body, its character controller's own, and the body the controller drives (Link's,
 /// found in a run by its handle).
-fn actor_bodies(actor: u64) -> Vec<u64> {
-    let mut out: Vec<u64> = crate::actors::body(actor).into_iter().collect();
-    if let Some(c) = crate::actors::controller(actor) {
-        out.extend(mem::read_ptr(c, layout::CONTROLLER_BODY));
-        if let Some(driver) = mem::read_ptr(c, layout::CONTROLLER_DRIVER) {
-            out.extend(mem::read_ptr(driver, layout::DRIVER_BODY));
+fn actor_bodies(actor: u64, reads: Reads) -> Vec<u64> {
+    let ptr = |base: u64, off: u64| reads.at::<u64>(base, off).filter(|p| *p != 0);
+    let mut out: Vec<u64> = crate::actors::body_by(actor, reads).into_iter().collect();
+    if let Some(c) = crate::actors::change_position_controller(actor, reads) {
+        out.extend(ptr(c, layout::CONTROLLER_BODY));
+        if let Some(driver) = ptr(c, layout::CONTROLLER_DRIVER) {
+            out.extend(ptr(driver, layout::DRIVER_BODY));
         }
     }
     out
@@ -126,11 +149,11 @@ fn actor_bodies(actor: u64) -> Vec<u64> {
 
 /// The collision group an actor's bodies share, as the game's own helper reads it from a body (f_803f2dd0): a ray
 /// asked with it passes through them (`ignore`). `None` when none could be read.
-fn actor_group(actor: u64) -> Option<Group> {
-    actor_bodies(actor).into_iter().find_map(|b| {
-        let info = mem::read_ptr(b, layout::BODY_GROUP_INFO)?;
-        let group = mem::read::<u32>(info, layout::INFO_GROUP)?;
-        let flag = mem::read::<u8>(info, layout::INFO_FLAG)?;
+fn actor_group(actor: u64, reads: Reads) -> Option<Group> {
+    actor_bodies(actor, reads).into_iter().find_map(|b| {
+        let info = reads.at::<u64>(b, layout::BODY_GROUP_INFO).filter(|p| *p != 0)?;
+        let group = reads.at::<u32>(info, layout::INFO_GROUP)?;
+        let flag = reads.at::<u8>(info, layout::INFO_FLAG)?;
         Some(Group { group, flag: flag & 0xf0 != 0 })
     })
 }
@@ -166,8 +189,8 @@ struct Raw {
 
 /// The game's nearest hit from `a` to `b`, on these layers: `Some(None)` when it hit nothing, `None` when the build's
 /// query refused it (no filter's vtable, no stack to build it on, a call refused).
-fn raw(g: &mut GuestCtx<'_>, a: [f32; 3], b: [f32; 3], layers: u64, group: Option<Group>) -> Option<Option<Raw>> {
-    if layers == 0 {
+fn raw(g: &mut GuestCtx<'_>, a: [f32; 3], b: [f32; 3], filter: Filter, group: Option<Group>) -> Option<Option<Raw>> {
+    if filter.hits_nothing() {
         return Some(None);
     }
     let filter_vtable = mem::read_ptr(Location::rays_filterVtableSlot.addr(), 0)?;
@@ -189,7 +212,7 @@ fn raw(g: &mut GuestCtx<'_>, a: [f32; 3], b: [f32; 3], layers: u64, group: Optio
         put(q, at, layout::MASK_INIT[0])?;
         put(q, at + 8, layout::MASK_INIT[1])?;
     }
-    aim(g, q, layers, group)?;
+    set_filter(g, q, filter, group)?;
     let hit = call::rays::execute(g, q, q).ok()?;
     if hit & 1 == 0 || mem::read::<u8>(q, layout::Q_HIT)? & 1 == 0 {
         return Some(None);
@@ -202,27 +225,53 @@ fn raw(g: &mut GuestCtx<'_>, a: [f32; 3], b: [f32; 3], layers: u64, group: Optio
     Some(Some(Raw { pos, normal, body: if body == u64::MAX { 0 } else { body } }))
 }
 
-/// A made query's filter set (the game's preset of every layer, then the entity layers of the kinds asked, the ray's
-/// own layer, a group passed through) and the query made ready to cast: `None` when it may not be written or a call
-/// refused.
-fn aim(g: &mut GuestCtx<'_>, q: u64, layers: u64, group: Option<Group>) -> Option<()> {
-    call::rays::filter_init(g, q, q + layout::Q_FILTER, layout::PRESET_ALL).ok()?;
-    // (the entity layers by kind, bits 14 and 15 cleared as the game's own rays; the game's sub-layers)
-    put(q, layout::Q_FILTER_MASK, layers & !layout::MASK_CLEARED)?;
-    put(q, layout::Q_FILTER_MASK + 8, layout::SUBLAYERS)?;
-    let mut layer = (mem::read::<u32>(q, layout::Q_FILTER_LAYER)? & !layout::LAYER_BITS) | layout::RAY_LAYER;
-    if let Some(gr) = group {
-        // (the group it passes through, as f_80e86ac0 puts it in a ray's filter)
-        if gr.flag {
-            layer |= layout::LAYER_GROUP_FLAG;
+/// A made query's filter set (its preset, its layers, the ray's own layer, a group passed through) and the query made
+/// ready to cast: `None` when it may not be written, a call is refused or the preset hits nothing.
+fn set_filter(g: &mut GuestCtx<'_>, q: u64, filter: Filter, group: Option<Group>) -> Option<()> {
+    match filter {
+        Filter::Layers(layers) => {
+            call::rays::filter_init(g, q, q + layout::Q_FILTER, layout::PRESET_ALL).ok()?;
+            // (the entity layers by kind, bits 14 and 15 cleared as the game's own rays; the game's sub-layers)
+            put(q, layout::Q_FILTER_MASK, layers & !layout::MASK_CLEARED)?;
+            put(q, layout::Q_FILTER_MASK + 8, layout::SUBLAYERS)?;
+            let mut layer = (mem::read::<u32>(q, layout::Q_FILTER_LAYER)? & !layout::LAYER_BITS) | layout::RAY_LAYER;
+            if let Some(gr) = group {
+                // (the group it passes through, as f_80e86ac0 puts it in a ray's filter)
+                if gr.flag {
+                    layer |= layout::LAYER_GROUP_FLAG;
+                }
+                put(q, layout::Q_FILTER_GROUP, gr.group)?;
+                put(q, layout::Q_GROUP, gr.group)?;
+                put(q, layout::Q_GROUP_FLAG, u8::from(gr.flag))?;
+            }
+            put(q, layout::Q_FILTER_LAYER, layer)?;
+            add_flags(q, layout::Q_FLAGS_CAST)
         }
-        put(q, layout::Q_FILTER_GROUP, gr.group)?;
-        put(q, layout::Q_GROUP, gr.group)?;
-        put(q, layout::Q_GROUP_FLAG, u8::from(gr.flag))?;
+        // (all of it as f_82bafa80 and f_82bb4c50 set theirs)
+        Filter::Weapon { own, inside } => {
+            put(q, layout::Q_FILTER_MASK, weapon_layers(g, q, q + layout::Q_FILTER)?)?;
+            put(q, layout::Q_FILTER_LAYER, own | layout::WEAPON_SUBLAYER)?;
+            if let Some(gr) = group {
+                put(q, layout::Q_GROUP + 8, gr.group)?;
+                put(q, layout::Q_GROUP_FLAG + 8, u8::from(gr.flag))?;
+                put(q, layout::Q_GROUP_COUNT, 2u32)?;
+            }
+            put(q, layout::Q_FACES, layout::FACES_FRONT)?;
+            add_flags(q, layout::Q_FLAGS_CAST | if inside { 0 } else { layout::Q_FLAGS_NOT_INSIDE })
+        }
     }
-    put(q, layout::Q_FILTER_LAYER, layer)?;
-    let flags = mem::read::<u8>(q, layout::Q_FLAGS)?;
-    put(q, layout::Q_FLAGS, flags | layout::Q_FLAGS_CAST)
+}
+
+fn add_flags(q: u64, flags: u8) -> Option<()> {
+    put(q, layout::Q_FLAGS, mem::read::<u8>(q, layout::Q_FLAGS)? | flags)
+}
+
+/// The layers the game aims a shot at, read into the filter at `filter` by the game's own preset: `None` when there are
+/// none.
+fn weapon_layers(g: &mut GuestCtx<'_>, sp: u64, filter: u64) -> Option<u64> {
+    call::rays::filter_init(g, sp, filter, layout::PRESET_WEAPON).ok()?;
+    let at = layout::Q_FILTER_MASK - layout::Q_FILTER;
+    mem::read::<u64>(filter, at).map(|m| m & !layout::MASK_CLEARED).filter(|m| *m != 0)
 }
 
 /// The same body hit again: by its handle, or without one at the same place.
@@ -242,7 +291,7 @@ fn classify(g: &mut GuestCtx<'_>, a: [f32; 3], b: [f32; 3], kinds: u8, group: Op
         if left & !k.bit() == 0 {
             return Some(k);
         }
-        if raw(g, a, b, layers(k), group)?.is_some_and(|x| same(h, &x)) {
+        if raw(g, a, b, Filter::Layers(layers(k)), group)?.is_some_and(|x| same(h, &x)) {
             return Some(k);
         }
         left &= !k.bit();
@@ -367,7 +416,7 @@ fn raw_all(g: &mut GuestCtx<'_>, a: [f32; 3], b: [f32; 3], layers: u64, group: O
         put3(q, layout::Q_FROM, a)?;
         put3(q, layout::Q_TO, b)?;
         put(q, layout::Q_BODY, u64::MAX)?;
-        aim(g, q, layers, group)?;
+        set_filter(g, q, Filter::Layers(layers), group)?;
         call::rays::execute(g, q, q).ok()?;
         Some(contacts_of(list, ALL_MAX))
     })();
@@ -405,7 +454,7 @@ fn cast(g: &mut GuestCtx<'_>, ask: &Ask, past: Option<Group>) -> Option<Answer> 
             .collect();
         return Some(Answer::of(hits));
     }
-    let Some(h) = raw(g, ask.from, ask.to, layers_of(ask.kinds), past)? else {
+    let Some(h) = raw(g, ask.from, ask.to, Filter::Layers(layers_of(ask.kinds)), past)? else {
         return Some(Answer::of(Vec::new()));
     };
     let distance = dist(ask.from, h.pos);
@@ -469,7 +518,7 @@ fn shape_query(
     ask: &Ask,
     shape: Shape,
     past: Option<Group>,
-    layers: u64,
+    filter: Filter,
 ) -> Option<Vec<Contact>> {
     let all = ask.all || ask.overlap;
     let max = if all { ALL_MAX } else { 1 };
@@ -514,12 +563,21 @@ fn shape_query(
         put(q, layout::SQ_SHAPE, shape_at)?;
         put3(q, layout::SQ_FROM, ask.from)?;
         put3(q, layout::SQ_TO, if ask.overlap { ask.from } else { ask.to })?;
-        let mut own = layout::RAY_LAYER;
-        if let Some(gr) = past {
-            if gr.flag {
-                own |= layout::LAYER_GROUP_FLAG;
+        let (mut own, layers, set) = match filter {
+            Filter::Layers(layers) => (layout::RAY_LAYER, layers & !layout::MASK_CLEARED, layout::SQ_FLAGS_GAME),
+            Filter::Weapon { own, .. } => {
+                put(q, layout::SQ_FACES, layout::FACES_FRONT)?;
+                let layers = weapon_layers(g, base, q + layout::SQ_FILTER)?;
+                (own | layout::WEAPON_SUBLAYER, layers, layout::SQ_FLAGS_WEAPON)
             }
-            put(q, layout::SQ_GROUP, gr.group)?;
+        };
+        if let Some(gr) = past {
+            if matches!(filter, Filter::Layers(_)) {
+                if gr.flag {
+                    own |= layout::LAYER_GROUP_FLAG;
+                }
+                put(q, layout::SQ_GROUP, gr.group)?;
+            }
             // (as f_8387ad90 adds a group passed through)
             let passes = mem::read::<u32>(q, layout::SQ_PASS_COUNT)?;
             if passes < layout::SQ_PASS_MAX {
@@ -529,10 +587,10 @@ fn shape_query(
             }
         }
         put(q, layout::SQ_OWN_LAYER, own)?;
-        put(q, layout::SQ_LAYERS, layers & !layout::MASK_CLEARED)?;
+        put(q, layout::SQ_LAYERS, layers)?;
         let flags = mem::read::<u16>(q, layout::SQ_FLAGS)?;
         let closest = if ask.overlap { layout::SQ_FLAG_CLOSEST } else { 0 };
-        put(q, layout::SQ_FLAGS, flags | layout::SQ_FLAGS_GAME | closest)?;
+        put(q, layout::SQ_FLAGS, flags | set | closest)?;
         put(q, layout::SQ_REACH, 0.0f32)?;
         call::rays::shape_execute(g, base, q).ok()
     })();
@@ -550,7 +608,7 @@ fn shape_cast(g: &mut GuestCtx<'_>, ask: &Ask, shape: Shape, past: Option<Group>
     if layers == 0 {
         return Some(Answer::of(Vec::new()));
     }
-    let mut cs = shape_query(g, ask, shape, past, layers)?;
+    let mut cs = shape_query(g, ask, shape, past, Filter::Layers(layers))?;
     cs.sort_by(|a, b| a.fraction.total_cmp(&b.fraction));
     let len = if ask.overlap { 0.0 } else { dist(ask.from, ask.to) };
     let hits = cs
@@ -570,6 +628,206 @@ fn shape_cast(g: &mut GuestCtx<'_>, ask: &Ask, shape: Shape, past: Option<Group>
         })
         .collect();
     Some(Answer::of(hits))
+}
+
+// ---- the point a shot is aimed at ----
+
+/// The line a shot is aimed along, as the game's aim functions are given theirs ([`crate::shot_line`] reads it).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShotLine {
+    /// The aim camera's eye.
+    pub eye: [f32; 3],
+    /// Where it looks: a unit vector.
+    pub dir: [f32; 3],
+    /// The shot starts at least this far from the eye.
+    pub near: f32,
+    /// The point of the line beside Link's chest.
+    pub beside: [f32; 3],
+    /// The weapon's range: the shot is aimed [`layout::SHOT_PAST_RANGE`] farther than this from its start.
+    pub range: f32,
+    /// The radius of the ball swept along the line, 0 for a ray.
+    pub radius: f32,
+    /// The boomerang's: its last ray has a filter of its own.
+    pub thrown: bool,
+}
+
+/// Where a shot along a [`ShotLine`] is aimed now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShotPoint {
+    /// Where it starts.
+    pub start: [f32; 3],
+    /// What it is aimed at: the first thing hit, or the line's far end. With the start already against something, the
+    /// weapon's range from there.
+    pub point: [f32; 3],
+    /// Something was hit before the far end.
+    pub hit: bool,
+    /// The first surface on the way, by the filter every shot starts with: `point`, but with the start against something
+    /// that start, and for the boomerang, aimed past walls, the wall. With none, `point`.
+    pub mark: [f32; 3],
+}
+
+/// `a` moved `by` along `dir`.
+fn along(a: [f32; 3], dir: [f32; 3], by: f32) -> [f32; 3] {
+    core::array::from_fn(|i| a[i] + dir[i] * by)
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// One of a shot's casts: where it stops, `None` inside when nothing stops it.
+fn shot_cast(
+    g: &mut GuestCtx<'_>,
+    from: [f32; 3],
+    to: [f32; 3],
+    radius: f32,
+    filter: Filter,
+    past: Group,
+) -> Option<Option<[f32; 3]>> {
+    if radius <= f32::EPSILON {
+        return Some(raw(g, from, to, filter, Some(past))?.map(|h| h.pos));
+    }
+    let shape = Shape::Sphere { radius };
+    let ask = Ask { from, to, shape: Some(shape), ..Ask::default() };
+    let first = shape_query(g, &ask, shape, Some(past), filter)?.into_iter().next();
+    // (the ball's middle as it touched)
+    Some(first.map(|c| core::array::from_fn(|i| from[i] + (to[i] - from[i]) * c.fraction)))
+}
+
+/// Where a shot along `line` is aimed, asked as the game's aim functions ask it (f_82bafa80, f_82bb4c50), on the stepping
+/// thread, past Link's bodies. Their ray from Link to the start is left out: it begins at a point only a function of the
+/// game's gives. `None` when the build's query refused a cast.
+fn shot_point(g: &mut GuestCtx<'_>, line: &ShotLine, link: Group) -> Option<ShotPoint> {
+    let back = along(line.beside, line.dir, -layout::SHOT_BACK);
+    let mut start = match shot_cast(g, line.beside, back, line.radius, Filter::SHOT, link)? {
+        Some(hit) => along(hit, line.dir, layout::SHOT_OFF_WALL),
+        None => back,
+    };
+    if dot(start, line.dir) - dot(line.eye, line.dir) < line.near {
+        start = along(line.eye, line.dir, line.near);
+    }
+    let end = along(start, line.dir, line.range + layout::SHOT_PAST_RANGE);
+    let hit = shot_cast(g, start, end, line.radius, if line.thrown { Filter::THROWN } else { Filter::SHOT }, link)?;
+    let point = match hit {
+        // (0x82bb0704, 0x82bb5890)
+        Some(at) if at == start => along(start, line.dir, line.range),
+        Some(at) => at,
+        None => end,
+    };
+    let wall = if line.thrown { shot_cast(g, start, end, line.radius, Filter::SHOT, link)? } else { None };
+    let mark = [hit, wall].into_iter().flatten().min_by(|a, b| dot(*a, line.dir).total_cmp(&dot(*b, line.dir)));
+    Some(ShotPoint { start, point, hit: hit.is_some(), mark: mark.unwrap_or(point) })
+}
+
+/// The one shot asked about at a time: the main thread's question, answered whole by the next step. Asking, casting and
+/// taking try the lock and go on without it; dropping alone ([`shot_drop`]) waits for a cast under way, a shot's two or
+/// three queries at most.
+struct Shot {
+    /// (the main thread's: a shot is being asked about, from the first question until it is dropped)
+    wanted: AtomicBool,
+    /// A question waits for a step.
+    asked: AtomicBool,
+    state: Mutex<ShotState>,
+}
+
+enum ShotState {
+    Free,
+    Asked(ShotLine, Group),
+    Answered(Option<ShotPoint>),
+}
+
+static SHOT_NOW: Shot = Shot::new();
+
+impl Shot {
+    const fn new() -> Self {
+        Self { wanted: AtomicBool::new(false), asked: AtomicBool::new(false), state: Mutex::new(ShotState::Free) }
+    }
+
+    fn state(&self) -> Option<std::sync::MutexGuard<'_, ShotState>> {
+        match self.state.try_lock() {
+            Ok(s) => Some(s),
+            Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
+    /// The main thread: a question, in place of one not yet cast or an answer not taken. `false` while a step casts.
+    fn ask(&self, line: ShotLine, link: Group) -> bool {
+        let Some(mut s) = self.state() else { return false };
+        *s = ShotState::Asked(line, link);
+        self.asked.store(true, Ordering::Release);
+        true
+    }
+
+    /// The stepping thread: the question answered, if there is one.
+    fn step(&self, g: &mut GuestCtx<'_>, cast: impl FnOnce(&mut GuestCtx<'_>, &ShotLine, Group) -> Option<ShotPoint>) {
+        if !self.asked.load(Ordering::Acquire) {
+            return;
+        }
+        let Some(mut s) = self.state() else { return };
+        if let ShotState::Asked(line, link) = *s {
+            *s = ShotState::Answered(cast(g, &line, link));
+        }
+        self.asked.store(false, Ordering::Release);
+    }
+
+    /// The main thread: the answer, once; `None` while there is none.
+    fn take(&self) -> Option<Option<ShotPoint>> {
+        let mut s = self.state()?;
+        let ShotState::Answered(a) = *s else { return None };
+        *s = ShotState::Free;
+        Some(a)
+    }
+
+    /// The main thread: the question or its answer dropped, once no step is casting it.
+    fn drop_it(&self) {
+        *lock(&self.state) = ShotState::Free;
+        self.asked.store(false, Ordering::Release);
+    }
+}
+
+/// Asks where a shot of Link's along `line` is aimed: one question at a time, a new one takes the place of the last.
+/// `false` when none can be asked now: the build has no rays, or Link's bodies could not be told (the ray would hit him).
+/// The step sites stay on from the first question until [`shot_drop`]. What is read of Link is copied ([`Reads::Copied`]).
+pub fn shot_ask(_main: &MainThread, line: ShotLine, link: u64) -> bool {
+    if features() & ON == 0 || (line.radius > f32::EPSILON && !shapes_available()) {
+        return false;
+    }
+    let Some(group) = actor_group(link, Reads::Copied) else { return false };
+    if !SHOT_NOW.ask(line, group) {
+        return false;
+    }
+    SHOT_NOW.wanted.store(true, Ordering::Relaxed);
+    sites_wanted();
+    true
+}
+
+/// The answer to [`shot_ask`], once: `None` while it waits, `Some(None)` when the build's query refused it.
+#[must_use]
+pub fn shot_take(_main: &MainThread) -> Option<Option<ShotPoint>> {
+    SHOT_NOW.take()
+}
+
+/// Whether the physics steps are listened to, for a neighbour's tests.
+#[cfg(test)]
+pub(crate) fn steps_heard_for_tests() -> bool {
+    RAYS_NOW.sites_on.load(Ordering::Relaxed)
+}
+
+/// The stepping thread's part of a question, for a neighbour's tests.
+#[cfg(test)]
+pub(crate) fn shot_step_for_tests(g: &mut GuestCtx<'_>) {
+    SHOT_NOW.step(g, shot_point);
+}
+
+/// No shot is asked about any more: the question, or its answer, is dropped, and the step sites go off unless another ray
+/// waits. With none asked since the last, one load.
+pub fn shot_drop(main: &MainThread) {
+    if SHOT_NOW.wanted.load(Ordering::Relaxed) {
+        SHOT_NOW.wanted.store(false, Ordering::Relaxed);
+        SHOT_NOW.drop_it();
+        idle(main);
+    }
 }
 
 // ---- the slots ----
@@ -701,10 +959,10 @@ impl Columns {
 /// A column cast: the ground from above, then the water.
 fn cast_column(g: &mut GuestCtx<'_>, c: &mut Column) -> Option<()> {
     let at = |y: f32| [c.at[0], y, c.at[1]];
-    let top = raw(g, at(c.from), at(c.to), layers(Kind::Ground), None)?.map(|h| h.pos[1]);
+    let top = raw(g, at(c.from), at(c.to), Filter::Layers(layers(Kind::Ground)), None)?.map(|h| h.pos[1]);
     // (what is under the ground, or under a bridge, is no matter: the water over it alone)
     let from = top.map_or(c.from, |t| c.from.min(t + DEEPEST));
-    let water = raw(g, at(from), at(top.unwrap_or(c.to)), layers(Kind::Water), None)?.map(|h| h.pos[1]);
+    let water = raw(g, at(from), at(top.unwrap_or(c.to)), Filter::Layers(layers(Kind::Water)), None)?.map(|h| h.pos[1]);
     (c.top, c.water) = (top, water);
     Some(())
 }
@@ -806,12 +1064,22 @@ fn sites_wanted() {
     }
 }
 
+/// The step sites off, if nothing waits for a step ([`RaysGame::idle`]).
+fn idle(_main: &MainThread) {
+    let waiting = RAYS_NOW.waiting() != 0
+        || COLUMNS_NOW.left.load(Ordering::Acquire) != 0
+        || SHOT_NOW.wanted.load(Ordering::Relaxed);
+    if !waiting && RAYS_NOW.sites_on.swap(false, Ordering::Relaxed) {
+        sites(false);
+    }
+}
+
 impl RaysGame for crate::Game {
     fn ask(&self, _main: &MainThread, ask: &Ask) -> Option<usize> {
         if features() & ON == 0 {
             return None;
         }
-        let slot = RAYS_NOW.ask(ask, ask.past.and_then(actor_group))?;
+        let slot = RAYS_NOW.ask(ask, ask.past.and_then(|of| actor_group(of, Reads::Bounded)))?;
         sites_wanted();
         Some(slot)
     }
@@ -821,16 +1089,11 @@ impl RaysGame for crate::Game {
     fn cancel(&self, _main: &MainThread, slot: usize) {
         RAYS_NOW.cancel(slot);
     }
-    fn idle(&self, _main: &MainThread) {
-        let waiting = RAYS_NOW.waiting() != 0 || COLUMNS_NOW.left.load(Ordering::Acquire) != 0;
-        if !RAYS_NOW.sites_on.load(Ordering::Relaxed) || waiting {
-            return;
-        }
-        RAYS_NOW.sites_on.store(false, Ordering::Relaxed);
-        sites(false);
+    fn idle(&self, main: &MainThread) {
+        idle(main);
     }
     fn bodies(&self, actor: u64) -> Vec<u64> {
-        actor_bodies(actor).into_iter().map(body_handle).filter(|h| *h != 0).collect()
+        actor_bodies(actor, Reads::Bounded).into_iter().map(body_handle).filter(|h| *h != 0).collect()
     }
     fn columns_ask(&self, _main: &MainThread, columns: Vec<Column>) -> bool {
         if features() & ON == 0 || !COLUMNS_NOW.ask(columns) {
@@ -851,6 +1114,7 @@ impl RaysGame for crate::Game {
 /// (every register kept).
 pub(crate) fn on_physics_stepped(cx: &mut SiteCx<'_, '_>) -> i32 {
     RAYS_NOW.step(cx.guest(), cast);
+    SHOT_NOW.step(cx.guest(), shot_point);
     let end = COLUMNS_NOW.left.load(Ordering::Acquire).ne(&0).then(|| Instant::now() + COLUMNS_TIME);
     if let Some(end) = end {
         COLUMNS_NOW.step(cx.guest(), cast_column, || Instant::now() >= end);
@@ -1330,6 +1594,183 @@ mod tests {
         assert!(!shapes_available(), "a mismatched destructor disables shapes");
         fake::write_u64(0x8100_0000, 0);
         assert!(!shapes_available(), "a null class disables shapes");
+    }
+
+    /// The query's calls faked for a shot along +z from Link at 0: the game's preset of the weapons' layers, and a run
+    /// that stops a ray at the walls given (each a z, met from the front). What each cast was made with is kept.
+    fn shot_world(stack: u64, walls: &'static [f32]) -> std::rc::Rc<std::cell::RefCell<Vec<(f32, f32, u32)>>> {
+        const SLOT: u64 = 0x8100_0000;
+        fake::reset();
+        locations::reset();
+        fake::map(stack, 0x4000);
+        fake::map(SLOT, 0x100);
+        fake::write_u64(SLOT, 0x8300_0000);
+        locations::set(Location::rays_filterVtableSlot, SLOT);
+        locations::set(Location::rays_queryVtable, 0x8200_0000);
+        locations::set(Location::rays_filterInit, 0x8400_0000);
+        locations::set(Location::rays_execute, 0x8400_0100);
+        fake::add_function(0x8400_0000, |a| {
+            assert_eq!(a[1], 47, "the game's preset for a weapon's aim");
+            fake::write_u64(a[0] + 0x10, 0x2f_c0d7);
+            CallResult::default()
+        });
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let s = std::rc::Rc::clone(&seen);
+        fake::add_function(0x8400_0100, move |a| {
+            let q = a[0];
+            let u32_at = |o: u64| u32::from_le_bytes(fake::read(q + o, 4).try_into().unwrap());
+            let f32_at = |o: u64| f32::from_bits(u32_at(o));
+            let mask = u64::from_le_bytes(fake::read(q + 0x138, 8).try_into().unwrap());
+            assert_eq!(mask, 0x2f_00d7, "the preset's layers kept, but for bits 14 and 15");
+            assert_eq!(u32_at(0x84), 1, "a surface's front alone");
+            assert_eq!((u32_at(0x94), u32_at(0x9c), fake::read(q + 0xa0, 1)[0]), (0, 7, 1), "Link's group second");
+            assert_eq!((u32_at(0x114), u32_at(0x134)), (2, 0), "two groups passed, none in the filter");
+            let (from, to) = (f32_at(0x10), f32_at(0x1c));
+            s.borrow_mut().push((from, to, u32_at(0x130) | u32::from(fake::read(q + 0x118, 1)[0]) << 16));
+            let hit = walls.iter().copied().filter(|w| *w >= from.min(to) && *w <= from.max(to));
+            let Some(z) = hit.min_by(|a, b| (a - from).abs().total_cmp(&(b - from).abs())) else {
+                return CallResult::default();
+            };
+            fake::write(q + 0x20, &[1]);
+            fake::write_u32(q + 0x2c, z.to_bits());
+            fake::write_u32(q + 0x38, 1.0f32.to_bits());
+            CallResult { x0: 1, ..CallResult::default() }
+        });
+        seen
+    }
+
+    #[test]
+    fn a_shots_point_is_asked_as_the_games_aim_asks_it() {
+        const STACK: u64 = 0x8000_0000;
+        let link = Group { group: 7, flag: true };
+        let line = ShotLine {
+            eye: [0.0, 0.0, -3.0],
+            dir: [0.0, 0.0, 1.0],
+            near: 0.5,
+            beside: [0.0; 3],
+            range: 20.0,
+            radius: 0.0,
+            thrown: false,
+        };
+        let ask = |walls, line: ShotLine| {
+            let seen = shot_world(STACK, walls);
+            let mut raw = ctx();
+            raw.x[31] = STACK + 0x3000;
+            let p = shot_point(&mut GuestCtx::new(&mut raw), &line, link).unwrap();
+            assert_eq!(p.mark[2], if p.point[2] == 21.0 { p.start[2] } else { p.point[2] }, "marked where it lands");
+            (p.start[2], p.point[2], p.hit, seen.take())
+        };
+        // (nothing in the way: from 0.6 m behind Link's chest to the far end; own layer 1, sub-layer 7, no inside hits)
+        let bow = 0x84_01c1;
+        assert_eq!(ask(&[], line), (-0.6, 21.4, false, vec![(0.0, -0.6, bow), (-0.6, 21.4, bow)]));
+        // (a wall ahead)
+        assert_eq!(ask(&[9.0], line), (-0.6, 9.0, true, vec![(0.0, -0.6, bow), (-0.6, 21.4, bow)]));
+        // (a wall at his back: the start 0.1 m in front of it)
+        let (start, point, hit, _) = ask(&[-0.5], line);
+        assert_eq!((start, point, hit), (-0.4, 21.6, false));
+        // (the camera close up: the start no nearer than its near)
+        let close = ShotLine { eye: [0.0, 0.0, -0.2], near: 1.0, ..line };
+        let (start, point, ..) = ask(&[], close);
+        assert!((start - 0.8).abs() < 1e-6 && (point - 22.8).abs() < 1e-5, "{start} {point}");
+        // (the start right against a wall: the weapon's range from there, without the two metres more)
+        let against = ShotLine { eye: [0.0; 3], near: 1.0, ..line };
+        let (start, point, hit, _) = ask(&[1.0], against);
+        assert_eq!((start, point, hit), (1.0, 21.0, true));
+        // (the boomerang: its last ray on a layer of its own, a body it starts in hit)
+        let thrown = ShotLine { range: 10.0, thrown: true, ..line };
+        let boomerang = 0x04_01ce;
+        assert_eq!(ask(&[], thrown).3, [(0.0, -0.6, bow), (-0.6, 11.4, boomerang), (-0.6, 11.4, bow)]);
+    }
+
+    /// The boomerang is aimed past walls, 12 m away whatever stands there: its mark is at the wall all the same, or the
+    /// eyes would have to cross to see it.
+    #[test]
+    fn the_boomerangs_mark_is_at_the_wall_its_own_ray_passes() {
+        const STACK: u64 = 0x8000_0000;
+        shot_world(STACK, &[4.0]);
+        // (what the game's run answers: the boomerang's own layer meets nothing, a shot's the wall 4 m away)
+        let executor = Location::rays_execute.addr();
+        fake::add_function(executor, |a| {
+            let q = a[0];
+            let u32_at = |o: u64| u32::from_le_bytes(fake::read(q + o, 4).try_into().unwrap());
+            if u32_at(0x130) != 0x01c1 || f32::from_bits(u32_at(0x1c)) < 4.0 {
+                return CallResult::default();
+            }
+            fake::write(q + 0x20, &[1]);
+            fake::write_u32(q + 0x2c, 4.0f32.to_bits());
+            fake::write_u32(q + 0x38, 1.0f32.to_bits());
+            CallResult { x0: 1, ..CallResult::default() }
+        });
+        let mut raw = ctx();
+        raw.x[31] = STACK + 0x3000;
+        let line = ShotLine {
+            eye: [0.0, 0.0, -3.0],
+            dir: [0.0, 0.0, 1.0],
+            near: 0.5,
+            beside: [0.0; 3],
+            range: 10.0,
+            radius: 0.0,
+            thrown: true,
+        };
+        let p = shot_point(&mut GuestCtx::new(&mut raw), &line, Group { group: 7, flag: true }).unwrap();
+        assert_eq!(
+            (p.point[2], p.hit, p.mark[2]),
+            (11.4, false, 4.0),
+            "the game's point, no hit, the mark at the wall"
+        );
+    }
+
+    #[test]
+    fn a_shot_with_a_width_is_a_ball_and_its_point_the_balls_middle() {
+        const STACK: u64 = 0x8000_0000;
+        let seen = shapes_world(STACK);
+        fake::add_function(0x8400_0000, |a| {
+            assert_eq!(a[1], 47);
+            fake::write_u64(a[0] + 0x10, 0xc0d7);
+            CallResult::default()
+        });
+        let mut raw = ctx();
+        raw.x[31] = STACK + 0x3000;
+        let mut g = GuestCtx::new(&mut raw);
+        let (from, to) = ([0.0, 0.0, 0.0], [0.0, 0.0, 10.0]);
+        let hit = shot_cast(&mut g, from, to, 0.1, Filter::SHOT, Group { group: 7, flag: false }).unwrap();
+        assert_eq!(hit, Some([0.0, 0.0, 2.0]), "the nearest touch, at a fifth of the way, on the line");
+        assert_eq!(*seen.borrow(), ["init mode 0 layer 3", "build", "run flags 0x2c", "free"]);
+    }
+
+    #[test]
+    fn one_shot_is_asked_at_a_time_answered_once_and_dropped() {
+        let line = |range| ShotLine {
+            eye: [0.0; 3],
+            dir: [0.0, 0.0, 1.0],
+            near: 0.0,
+            beside: [0.0; 3],
+            range,
+            radius: 0.0,
+            thrown: false,
+        };
+        let s = Shot::new();
+        let mut raw = ctx();
+        let mut g = GuestCtx::new(&mut raw);
+        let point = |l: &ShotLine| ShotPoint { start: [0.0; 3], point: [0.0, 0.0, l.range], hit: true, mark: [0.0; 3] };
+        s.step(&mut g, |_, _, _| unreachable!("nothing asked"));
+        assert!(s.ask(line(1.0), Group::default()) && s.take().is_none(), "waits");
+        assert!(s.ask(line(2.0), Group::default()), "a newer question takes its place");
+        s.step(&mut g, |_, l, _| Some(point(l)));
+        assert_eq!(s.take(), Some(Some(point(&line(2.0)))));
+        assert_eq!(s.take(), None, "taken once");
+        // (a refused cast is an answer: no point)
+        s.ask(line(3.0), Group::default());
+        s.step(&mut g, |_, _, _| None);
+        assert_eq!(s.take(), Some(None));
+        // (dropped before its cast, and after)
+        s.ask(line(4.0), Group::default());
+        s.drop_it();
+        s.step(&mut g, |_, _, _| unreachable!("dropped"));
+        s.ask(line(5.0), Group::default());
+        s.step(&mut g, |_, l, _| Some(point(l)));
+        s.drop_it();
+        assert_eq!(s.take(), None);
     }
 
     #[test]

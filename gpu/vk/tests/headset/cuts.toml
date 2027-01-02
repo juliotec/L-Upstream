@@ -2174,3 +2174,44 @@ replace = [["    return was != drawing || (drawing && !stands);", "    return (v
 [[stereo_uniforms.mutant]]
 name = "descriptors kept though the eyes moved"
 replace = [["now{apart, memory", "now{{}, memory"]]
+
+# (the mods' world layer, for each eye)
+[eye_world_layer]
+source = "gpu/vk/vk_world_layer.cpp"
+between = ["struct EyeDraw {", "/// The list's models drawn into the picture, for each"]
+
+[[eye_world_layer.mutant]]
+name = "both eyes drawn by the game's one camera"
+replace = [["for (int eye = 0; eye < 2; eye++) stereo_rules::move(", "for (int eye = 0; eye < 0; eye++) stereo_rules::move("]]
+
+[[eye_world_layer.mutant]]
+name = "the right eye drawn by the left's camera"
+replace = [["apart.x[eye]", "apart.x[0]"]]
+
+[[eye_world_layer.mutant]]
+name = "each eye moved to the other's side"
+replace = [["apart.x[eye]", "-apart.x[eye]"]]
+
+[[eye_world_layer.mutant]]
+name = "the camera moved without its lens"
+replace = [["one.pc[20])", "1.0f)"]]
+
+[[eye_world_layer.mutant]]
+name = "the right eye's shapes hidden by what the left sees"
+replace = [["out[1].depth = stereo::right_view(one.depth)", "out[1].depth = one.depth"]]
+
+[[eye_world_layer.mutant]]
+name = "the left's layer alone drawn, as before"
+replace = [["? 1 : 2;", "? 1 : 1;"]]
+
+[[eye_world_layer.mutant]]
+name = "drawn twice into the left's layer where the right has no view"
+replace = [[" || out[1].target == one.target", ""]]
+
+[[eye_world_layer.mutant]]
+name = "the right eye drawn with no head"
+replace = [["stereo::drawn_once() || ", ""]]
+
+[[eye_world_layer.mutant]]
+name = "with Stereo off the eyes asked for all the same"
+replace = [["    if (picture->eyes != 2) return 1;\n", ""]]

@@ -767,6 +767,10 @@ typedef struct GameWorldDraw {
     float color[4];
     float background[4];
     int32_t pixels;
+    // A billboard's middle is on its point, not its bottom edge's.
+    int32_t centred;
+    // A billboard's turn about its point in the picture's plane, radians, left positive.
+    float turn;
     const char *text;
     const uint8_t *image;
     uint32_t image_w;
@@ -2299,8 +2303,10 @@ void game_ui_theme(int theme);
 // `data` is null or points to `len` readable bytes.
 void game_ui_font(const uint8_t *data, size_t len);
 
-// The world layer's shapes to draw this frame. Any thread; valid until the generation changes twice.
-const struct GameWorldList *game_world_draws(void);
+// The world layer's shapes to draw this frame; `drawn` 0: the headset's reticle is not drawn when listed (a picture it
+// cannot be drawn on, a pipeline that was not made), and the game's own flat mark is to stay. Any thread; valid until the
+// generation changes twice.
+const struct GameWorldList *game_world_draws(uint32_t drawn);
 
 // The world layer's models to draw this frame, the shapes' generation. Any thread; valid until the generation changes
 // twice.

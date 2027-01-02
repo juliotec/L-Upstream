@@ -1589,5 +1589,20 @@
   "A DSU (cemuhook) server on this PC, on its usual port, 26760. Until one sends motion, the controller's own gyroscope.": "이 PC의 DSU(cemuhook) 서버(기본 포트 26760)를 사용합니다. 움직임이 들어오기 전까지는 컨트롤러 자체의 자이로를 사용합니다.",
   "The DSU server at the address below.": "아래 주소의 DSU 서버를 사용합니다.",
   "Takes the gyroscope from a DSU (cemuhook) server instead of the controller, with Motion controls on. A controller must still be connected. Linux and Windows.": "모션 조작이 켜져 있으면 컨트롤러 대신 DSU(cemuhook) 서버의 자이로를 사용합니다. 컨트롤러는 계속 연결되어 있어야 합니다. Linux 및 Windows.",
-  "The DSU server's IPv4 address, with its port if not 26760: 192.168.1.20 or 192.168.1.20:26760. Only this PC and your own network.": "DSU 서버의 IPv4 주소입니다. 포트가 26760이 아니면 함께 적습니다: 192.168.1.20 또는 192.168.1.20:26760. 이 PC와 자신의 네트워크만 가능합니다."
+  "The DSU server's IPv4 address, with its port if not 26760: 192.168.1.20 or 192.168.1.20:26760. Only this PC and your own network.": "DSU 서버의 IPv4 주소입니다. 포트가 26760이 아니면 함께 적습니다: 192.168.1.20 또는 192.168.1.20:26760. 이 PC와 자신의 네트워크만 가능합니다.",
+  "Reticle": "조준점",
+  "Shape": "모양",
+  "Size": "크기",
+  "Colour": "색상",
+  "Opacity": "불투명도",
+  "Animation": "애니메이션",
+  "Dot": "점",
+  "Ring": "고리",
+  "Ring dot": "고리와 점",
+  "Green": "녹색",
+  "Red": "적색",
+  "Blue": "청색",
+  "Pink": "분홍색",
+  "Spin": "회전",
+  "Pulse": "맥동"
 }

@@ -427,6 +427,14 @@ locations! {
     /// The engine's frame step: how far this camera update advances.
     camera_gyroGlobalStep = "camera.gyroGlobalStep",
 
+    // ---- the line a shot is aimed along (crate::shot_line) ----
+    /// The slot of the pointer to what holds the link to the aim camera.
+    shots_cameraHolder = "shots.cameraHolder",
+    /// The aim camera part's class, checked before its eye and target are read.
+    shots_cameraVtable = "shots.cameraVtable",
+    /// The bow's and the slingshot's parameters' class, checked before their range and width are read.
+    shots_bowParamVtable = "shots.bowParamVtable",
+
     // ---- the game's own screen effects (crate::postfx) ----
     /// What picks a block of post-effect settings its programs (the block).
     postfx_programs = "postfx.programs",

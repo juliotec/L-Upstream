@@ -20,6 +20,12 @@ pub fn pouch_count(caller: &mut impl Caller, frame: u64, manager: u64) -> Result
     Ok(caller.call_at(f, frame, &[manager, frame, 0, 0])? as i32)
 }
 
+/// [`pouch_count`] of what a mini-game lent Link, while one has (the last argument 1, as the game's flat aim mark asks).
+pub fn pouch_count_lent(caller: &mut impl Caller, frame: u64, manager: u64) -> Result<i32, GameCallError> {
+    let f = func(Location::items_pouchCount)?;
+    Ok(caller.call_at(f, frame, &[manager, frame, 0, 1])? as i32)
+}
+
 /// The most of the content the name record at `frame` names that Link can hold now (the manager, the record, 0, 0, as
 /// [`pouch_count`]'s), run on the stack at `frame`: the pouch's add cuts its count to it.
 pub fn pouch_max(caller: &mut impl Caller, frame: u64, manager: u64) -> Result<i32, GameCallError> {

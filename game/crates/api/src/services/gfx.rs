@@ -956,13 +956,14 @@ impl Services {
     }
 
     /// At the frame's end: the passes published when any changed, and the world layer when any shape changed, one
-    /// follows an actor, or the marker layer changed.
+    /// follows an actor, the marker layer changed, or the headset's reticle is up.
     pub(crate) fn gfx_step(&mut self, main: &MainThread) {
         self.shots_step();
         let hosts = self.hosts();
         // (the marker layer's shapes, drawn with the mods' own: shared.rs)
         let markers_moved = self.markers_step();
         let markers = self.marker_shapes_now();
+        let reticle = self.reticle_step(main);
         self.models_step();
         let order = Rc::clone(self.load_order.get_mut());
         let place = |id: &ModId| order.iter().position(|o| o == id).unwrap_or(order.len());
@@ -1034,7 +1035,7 @@ impl Services {
             }
         }
         let following = g.shapes.iter().any(|(_, _, s)| s.follow.is_some());
-        if !(g.world_dirty || following || markers_moved) {
+        if !(g.world_dirty || following || markers_moved || reticle.is_some()) {
             return;
         }
         g.world_dirty = false;
@@ -1065,6 +1066,8 @@ impl Services {
                     background: s.background.map_or([0.0; 4], rgba),
                     size: s.size as f32,
                     pixels: s.pixels,
+                    centred: false,
+                    turn: 0.0,
                 },
                 Kind::Model => {
                     let Some(mesh) = &s.mesh else { continue };
@@ -1097,6 +1100,7 @@ impl Services {
             });
         }
         out.extend(markers.iter().cloned());
+        out.extend(reticle.into_iter().flatten());
         if out.is_empty() && !g.world_published {
             return;
         }

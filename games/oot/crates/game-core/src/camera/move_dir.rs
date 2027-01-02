@@ -18,12 +18,14 @@
 //! controllers', the keys'; after the mods' controller, before a recording), with neither Insert nor a game menu up, until
 //! the turn lapses [`LIVE_NS`] after the last update asked for it.
 //! Only while the head is on camera zero, the game's state is play (no event: cutscenes and conversations, whose choices
-//! take the stick; no load, nor the title or the file select), no game menu is up and the player camera follows Link (not
-//! a first-person aim, whose stick aims): elsewhere the stick is the game's, as the drawn view has it.
+//! take the stick; no load, nor the title or the file select), no game menu is up and the stick moves Link by the camera:
+//! while the player camera follows him (not on a ladder, nor on Epona), and while he aims a weapon if it did just before,
+//! where another camera draws and the stick still walks him by it. Elsewhere the stick is the game's, as the drawn view has it.
 
 use core::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Mutex;
 
+use crate::shot_line::{self, Aimed};
 use crate::state::Mode;
 
 /// How long one update's turn holds at the host: the next update asks again (the game updates its camera 20 to 60 times a
@@ -116,8 +118,8 @@ pub fn turn(game: &[f32; 12], drawn: &[f32; 12], heading: Option<f64>) -> Option
     Some(wrapped(wanted - yaw_from(game, drawn)?))
 }
 
-/// The player camera's state (`layout::camera::PLAYER_CAMERA_STATE`) at its last update, and when (the host's clock): its
-/// first-person aim leaves it in another state while another camera draws, and the stick aims there, by no camera.
+/// The player camera's state (`layout::camera::PLAYER_CAMERA_STATE`) at its last update, and when (the host's clock): a
+/// ladder and an aim leave it in another state while another camera draws.
 static PLAYER_STATE: AtomicU64 = AtomicU64::new(0);
 static PLAYER_AT: AtomicI64 = AtomicI64::new(0);
 
@@ -141,11 +143,77 @@ fn following(now: i64) -> bool {
         && crate::layout::camera::PLAYER_CAMERA_FREE.iter().any(|s| u64::from(*s) == state)
 }
 
+/// What Link aims now, if anything.
+fn aimed() -> Option<Aimed> {
+    shot_line::aimed(crate::player::now_actor_copied()?)
+}
+
+/// How long after an aim on foot, the camera not back behind him yet, the next one is still on foot: between two shots.
+const BETWEEN_SHOTS_NS: i64 = 2_000_000_000;
+
+/// How long the camera's hand-over to an aim may take: a few updates in which it follows him no more and he aims nothing
+/// yet. (None in the runs measured, at 60 a second: no update was left out as he drew the bow.) Far less than getting on
+/// Epona takes.
+const HAND_OVER_NS: i64 = 100_000_000;
+
+/// Whether the player camera followed Link just before he aimed: on foot it did, on Epona it does not.
+#[derive(Debug, Clone, Copy)]
+struct Before {
+    /// How long he may yet be neither followed nor aiming (played time) and still be as he was: 0 for not at all.
+    left: i64,
+    /// The last update.
+    at: i64,
+}
+
+impl Before {
+    /// Not followed.
+    const NEVER: Self = Self { left: 0, at: 0 };
+
+    /// One update in the game's state `mode`, a game menu up or not, the camera `following` him or not: whether he aims
+    /// (asked only in play, when it matters) and it followed him before.
+    fn update(
+        &mut self,
+        now: i64,
+        mode: Option<Mode>,
+        menu_up: bool,
+        following: bool,
+        aimed: impl FnOnce() -> bool,
+    ) -> bool {
+        let played = (now - self.at).clamp(0, LIVE_NS);
+        self.at = now;
+        match mode {
+            // (time that is not played: an aim goes on after it)
+            Some(Mode::Paused) => return false,
+            Some(Mode::Play) if menu_up => return false,
+            Some(Mode::Play) => {}
+            // (an event, a load, the title: he may be anywhere after it, on her too)
+            _ => {
+                self.left = 0;
+                return false;
+            }
+        }
+        if following {
+            self.left = HAND_OVER_NS;
+            return false;
+        }
+        let held = self.left > 0 && aimed();
+        self.left = if held { BETWEEN_SHOTS_NS } else { (self.left - played).max(0) };
+        held
+    }
+}
+
 /// Why the stick is the game's now, though the row asks for a turn (`None`: it may be turned): the head not on the camera
 /// (the View not Third person, no pose, a movie, the title, the file select, a load), the game's state not play (an event,
-/// a pause, a load), a game menu up, the player camera not following Link (a first-person aim, whose stick aims).
+/// a pause, a load), a game menu up, the player camera not following Link (a ladder, Epona) unless he aims and it did just
+/// before (`aims`, [`Before`]): the right stick aims, the left one walks him by the view drawn.
 #[must_use]
-pub fn held_back(head_on: bool, mode: Option<Mode>, menu_up: bool, following: bool) -> Option<&'static str> {
+pub fn held_back(
+    head_on: bool,
+    mode: Option<Mode>,
+    menu_up: bool,
+    following: bool,
+    aims: bool,
+) -> Option<&'static str> {
     if !head_on {
         Some("the head is not on the camera")
     } else if menu_up {
@@ -157,7 +225,7 @@ pub fn held_back(head_on: bool, mode: Option<Mode>, menu_up: bool, following: bo
             Some(Mode::Loading) => "a map loads",
             _ => "not in play",
         })
-    } else if !following {
+    } else if !following && !aims {
         Some("the camera does not follow Link")
     } else {
         None
@@ -180,6 +248,7 @@ struct Said {
     /// The last turn worked out (radians), for an update whose matrix is the head's own; and whether one is handed over.
     turn: Option<f64>,
     handed: bool,
+    before: Before,
 }
 
 static SAID: Mutex<Said> = Mutex::new(Said {
@@ -190,6 +259,7 @@ static SAID: Mutex<Said> = Mutex::new(Said {
     last: [None; 2],
     turn: None,
     handed: false,
+    before: Before::NEVER,
 });
 
 fn lock() -> std::sync::MutexGuard<'static, Said> {
@@ -239,7 +309,9 @@ pub(super) fn on_update(
     now: i64,
 ) {
     let source = source();
-    let why = held_back(head.is_some(), mode, crate::menus::up_now(), following(now));
+    let (follows, menu_up) = (following(now), crate::menus::up_now());
+    let aims = lock().before.update(now, mode, menu_up, follows, || aimed().is_some());
+    let why = held_back(head.is_some(), mode, menu_up, follows, aims);
     let (turned, hand, say) = {
         let mut s = lock();
         // (the turn, and the heading it is for: NAN for the game camera's own, or a turn asked again)
@@ -306,6 +378,7 @@ pub(super) fn stop(line: &str) {
         }
         s.last = [None; 2];
         s.turn = None;
+        s.before = Before::NEVER;
         let hand = s.handed;
         s.handed = false;
         (say, hand)
@@ -458,15 +531,114 @@ mod tests {
     #[test]
     fn the_stick_is_turned_only_in_play_with_the_head_on_no_menu_and_the_camera_following_link() {
         let play = Some(Mode::Play);
-        assert_eq!(held_back(true, play, false, true), None, "play, the head on, no menu, following: expected turned");
-        assert_eq!(held_back(false, play, false, true), Some("the head is not on the camera"));
-        assert_eq!(held_back(true, play, true, true), Some("a menu is up"));
-        assert_eq!(held_back(true, Some(Mode::Movie), false, true), Some("an event plays"));
-        assert_eq!(held_back(true, Some(Mode::Paused), false, true), Some("paused"));
-        assert_eq!(held_back(true, Some(Mode::Loading), false, true), Some("a map loads"));
-        assert_eq!(held_back(true, Some(Mode::Title), false, true), Some("not in play"));
-        assert_eq!(held_back(true, None, false, true), Some("not in play"));
-        assert_eq!(held_back(true, play, false, false), Some("the camera does not follow Link"), "a first-person aim");
+        let why = |head_on, mode, menu_up, following| held_back(head_on, mode, menu_up, following, false);
+        assert_eq!(why(true, play, false, true), None, "play, the head on, no menu, following: expected turned");
+        assert_eq!(why(false, play, false, true), Some("the head is not on the camera"));
+        assert_eq!(why(true, play, true, true), Some("a menu is up"));
+        assert_eq!(why(true, Some(Mode::Movie), false, true), Some("an event plays"));
+        assert_eq!(why(true, Some(Mode::Paused), false, true), Some("paused"));
+        assert_eq!(why(true, Some(Mode::Loading), false, true), Some("a map loads"));
+        assert_eq!(why(true, Some(Mode::Title), false, true), Some("not in play"));
+        assert_eq!(why(true, None, false, true), Some("not in play"));
+        assert_eq!(why(true, play, false, false), Some("the camera does not follow Link"), "a ladder");
+    }
+
+    #[test]
+    fn walking_while_aiming_goes_the_way_the_row_asks() {
+        let why = |head_on, menu_up| held_back(head_on, Some(Mode::Play), menu_up, false, true);
+        assert_eq!(why(true, false), None, "aiming, another camera drawing: expected turned");
+        assert_eq!(why(true, true), Some("a menu is up"), "aiming under a menu: expected the game's");
+        assert_eq!(why(false, false), Some("the head is not on the camera"), "no head: expected the game's");
+    }
+
+    /// Link's updates one after another, 16 ms apart.
+    struct Play {
+        now: i64,
+        before: Before,
+    }
+
+    impl Play {
+        fn new() -> Self {
+            Self { now: 5_000_000_000, before: Before::NEVER }
+        }
+
+        /// `ms` of the state `mode`, the camera following him or not, aiming or not: whether the stick is the row's at the
+        /// last update.
+        fn state(&mut self, ms: i64, mode: Mode, menu_up: bool, follows: bool, aimed: bool) -> bool {
+            let (mut row, until) = (false, self.now + ms * 1_000_000);
+            while self.now < until {
+                self.now += 16_000_000;
+                let aims = self.before.update(self.now, Some(mode), menu_up, follows, || aimed);
+                row = held_back(true, Some(mode), menu_up, follows, aims).is_none();
+            }
+            row
+        }
+
+        fn on_foot(&mut self, ms: i64) -> bool {
+            self.state(ms, Mode::Play, false, true, false)
+        }
+
+        /// The camera not following him: an aim's, or on Epona.
+        fn away(&mut self, ms: i64, aimed: bool) -> bool {
+            self.state(ms, Mode::Play, false, false, aimed)
+        }
+    }
+
+    /// Aiming changes nothing about what the left stick does: on foot it is the row's before and while he aims, on Epona,
+    /// where the camera never follows Link, the game's before and while.
+    #[test]
+    fn aiming_keeps_what_the_stick_did_just_before() {
+        let mut p = Play::new();
+        assert!(!p.away(500, true), "aiming before the camera ever followed him: the game's");
+        assert!(p.on_foot(100), "on foot");
+        assert!(p.away(20_000, true), "on foot, aiming for 20 s");
+        assert!(!p.away(900, false), "nothing aimed between two shots, the camera not back yet");
+        assert!(p.away(3000, true), "the next shot");
+        assert!(p.on_foot(100), "on foot again");
+        assert!(!p.away(4000, false), "on Epona");
+        assert!(!p.away(3000, true), "on Epona, aiming");
+        assert!(!p.away(900, false) && !p.away(3000, true), "on Epona, the next shot");
+        assert!(p.on_foot(100) && p.away(1000, true), "off her, and aiming");
+        assert!(
+            p.on_foot(100) && !p.away(48, false) && p.away(1000, true),
+            "the hand-over to the aim takes three updates"
+        );
+    }
+
+    /// The bow drawn as soon as he sits on her: what the stick did on foot is over.
+    #[test]
+    fn an_aim_half_a_second_after_getting_on_epona_is_an_aim_on_epona() {
+        let mut p = Play::new();
+        assert!(p.on_foot(1000), "on foot");
+        assert!(!p.away(500, false), "half a second on her");
+        assert!(!p.away(5000, true), "the first aim on her: expected the game's stick");
+        assert!(!p.away(500, false) && !p.away(5000, true), "the next: expected the game's stick");
+    }
+
+    /// An event or a load puts him anywhere: an aim held through it and still held after it, on Epona, is none on foot.
+    #[test]
+    fn an_aim_held_through_a_load_or_an_event_is_not_one_on_foot_after_it() {
+        for mode in [Mode::Loading, Mode::Movie, Mode::Title] {
+            let mut p = Play::new();
+            assert!(p.on_foot(100) && p.away(1000, true), "on foot, aiming");
+            assert!(!p.state(300, mode, false, false, true), "{mode:?}: the game's stick");
+            assert!(!p.away(3000, true), "aiming on Epona after {mode:?}: expected the game's stick");
+            assert!(p.on_foot(100) && p.away(1000, true), "on foot after that, aiming");
+        }
+    }
+
+    /// A pause or a menu while he aims is not time he spent doing something else, with updates in it or none.
+    #[test]
+    fn a_pause_while_aiming_changes_nothing() {
+        for (mode, menu_up) in [(Mode::Paused, false), (Mode::Play, true)] {
+            let mut p = Play::new();
+            assert!(p.on_foot(100) && p.away(1000, true), "on foot, aiming");
+            assert!(!p.state(60_000, mode, menu_up, false, false), "a minute of {mode:?}, a menu up: {menu_up}");
+            assert!(p.away(1000, true), "aiming on after {mode:?}, a menu up: {menu_up}");
+            p.now += 60_000_000_000;
+            assert!(!p.away(16, false), "the first update after a minute with none, not aiming yet");
+            assert!(p.away(1000, true), "aiming on after a minute with no update");
+        }
     }
 
     #[test]

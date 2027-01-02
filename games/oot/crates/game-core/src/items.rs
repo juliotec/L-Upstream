@@ -1473,6 +1473,11 @@ pub fn pouch_count(caller: &mut impl Caller, name: &str) -> Option<i32> {
     pouch_ask(caller, name, Location::items_pouchCount, call::items::pouch_count)
 }
 
+/// [`pouch_count`] of what a mini-game lent Link (a shooting gallery's arrows), while one has.
+pub fn pouch_count_lent(caller: &mut impl Caller, name: &str) -> Option<i32> {
+    pouch_ask(caller, name, Location::items_pouchCount, call::items::pouch_count_lent)
+}
+
 /// The most of a content by name Link can hold now, which the pouch's add cuts its count to: for ammunition his
 /// largest bag's ([`crate::travel::AMMO_BAGS`]), 0 with none of them. `None` when the pouch is not ready or this build
 /// cannot ask.
