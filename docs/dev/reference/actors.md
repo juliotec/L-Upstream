@@ -584,6 +584,18 @@ sites check it, and that the unit is in the actor's model now, before they use t
 table's publication and the update, its unit at the same address, is left alone. `actors.materials` says a name is shown
 when any unit with it shows it.
 
+**By file, from the first frame.** `actors.hideByFile` is a rule by the actor's file name (GameActor +0x260) and a
+material's name, or every one. The rules are in the same table, so the site finds them at the actor's first update,
+before the main thread has the actor: it hides each material they name that no entry of the table holds, through the
+setter, and notes the actor, unit, index and the game's own state in a list beside the table. The setter's site keeps
+the game's state in the note the same way until the main thread takes the notes, at its next publication, and holds
+each as any other hide; a model made again is caught at its first update too. A material is held while a rule or a mod's
+`setMaterialVisible` asks it. With a rule up, each actor's update reads its file name (and, only for an actor of a
+rule's file, its model's materials); the 256 of all mods together count `setMaterialVisible`'s only, and past 1,024
+entries the rules take no new actor. The notes have a limit of their own, 1,024 until the main thread takes them (once a
+frame): a material past it, perhaps in the middle of a model, is left as it is and tried again at its actor's next
+update.
+
 Why a unit that stays away is the model made again, in the lifted code (build e0f3ccfa): the actor's model part
 (vtable 0x84c81020, made by f_808c77a0) makes its model in its set-up f_83b36330 (f_809dcd00, the model stored at its
 +0x18), adds its units there (f_8051b820, a new unit and its entry pushed) and groups them once (f_835ae9b0, its only

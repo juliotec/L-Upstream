@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    ACTORS_MAX, Actor, ActorChange, Behaviour, Features, GONE_FRAMES, Handle, Lift, NAME_MAX, SeenSets, finite_within,
-    floats, has_actor_vtable, is_rotation, layout, life_type_name, liftable_of, lifter_of, mem, ptr, target_of,
-    verb_name, verb_of,
+    ACTORS_MAX, Actor, ActorChange, Behaviour, Features, GONE_FRAMES, Handle, Lift, NAME_MAX, SeenSets, file_name,
+    finite_within, floats, has_actor_vtable, is_rotation, layout, life_type_name, liftable_of, lifter_of, mem, ptr,
+    target_of, verb_name, verb_of,
 };
 
 /// A poll's events, kept until its list is whole.
@@ -413,21 +413,10 @@ fn read_file(a: &mut Actor, file_at: &mut u64) {
     }
     a.file.clear();
     *file_at = p;
-    let mut name = Vec::with_capacity(NAME_MAX);
-    for i in 0..NAME_MAX as u64 {
-        let Some(ch) = mem::read::<u8>(p, i) else { return };
-        if ch == 0 {
-            break;
-        }
-        if !(ch.is_ascii_alphanumeric() || ch == b'_') {
-            return;
-        }
-        name.push(ch);
+    let mut buf = [0; NAME_MAX];
+    if let Some(name) = file_name(a.address, &mut buf) {
+        a.file.push_str(name);
     }
-    if name.is_empty() || name.len() == NAME_MAX {
-        return;
-    }
-    a.file = String::from_utf8_lossy(&name).into_owned();
 }
 
 /// The actor's type, position, life and the rest, read now (bounded reads; a value that cannot be one is left out),

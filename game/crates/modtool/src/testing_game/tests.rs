@@ -1106,6 +1106,34 @@ export default {
     assert.equal(shown(k).Mt_Hair, true, "shown again, as the game had it");
     assert.equal(actors.setMaterialVisible(k, "Mt_Hair", true), false, "not hidden by this mod");
   },
+  "by file, before the actor is there": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    assert.throws(() => actors.hideByFile("a b", "*", true), /file name/);
+    assert.throws(() => actors.hideByFile("Npc_Kokiri_Boy", "a b", true), /printable ASCII/);
+    assert.equal(actors.hideByFile("Npc_Kokiri_Boy", "Mt_Hair", false), false, "not asked by this mod");
+    assert.equal(actors.hideByFile("Npc_Kokiri_Boy", "Mt_Hair", true), true);
+    assert.equal(actors.hideByFile("Npc_Kokiri_Boy", "Mt_Hair", true), true, "asked already");
+    await game.frames(1);
+    game.setActor("kokiri", { type: "NpcCommon", file: "Npc_Kokiri_Boy", position: { x: 2, y: 0, z: 0 } });
+    game.setActor("other", { type: "NpcCommon", file: "Npc_Other", position: { x: 4, y: 0, z: 0 } });
+    await game.frames(1);
+    const k = actors.list({ file: "Npc_Kokiri_Boy" })[0].actor;
+    const o = actors.list({ file: "Npc_Other" })[0].actor;
+    assert.deepEqual(shown(k), { Mt_Body: true, Mt_Hair: false, Mt_Face: true }, "the first the mod sees of it");
+    assert.equal(shown(o).Mt_Hair, true);
+    assert.equal(actors.hideByFile("Npc_Kokiri_Boy", "*", true), true);
+    await game.frames(3);
+    assert.deepEqual(shown(k), { Mt_Body: false, Mt_Hair: false, Mt_Face: false });
+    assert.equal(actors.hideByFile("Npc_Kokiri_Boy", "*", false), true);
+    await game.frames(3);
+    assert.deepEqual(shown(k), { Mt_Body: true, Mt_Hair: false, Mt_Face: true }, "the other hide still holds");
+    assert.equal(actors.hideByFile("Npc_Kokiri_Boy", "Mt_Hair", false), true);
+    await game.frames(3);
+    assert.equal(shown(k).Mt_Hair, true);
+    for (let i = 0; i < 64; i++) actors.hideByFile(`Obj_${i}`, "*", true);
+    assert.throws(() => actors.hideByFile("Obj_64", "*", true), /at most 64/);
+  },
   "a new hide while paused and in a cutscene": async (game, assert) => {
     game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
     await game.frames(1);
@@ -1140,6 +1168,7 @@ export default {
     );
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "hidden, held and shown again").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "by file, before the actor is there").status, Status::Passed, "{r:#?}");
     assert_eq!(status_of(&r, "a new hide while paused and in a cutscene").status, Status::Passed, "{r:#?}");
     assert_eq!(status_of(&r, "Link's too; on the title, false").status, Status::Passed, "{r:#?}");
 }

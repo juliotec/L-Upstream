@@ -60,7 +60,7 @@ use crate::mem::{self, Field};
 
 use crate::lock;
 pub use game_api::actors::{
-    Actor, ActorChange, ActorRef, Angles, Behaviour, Handle, Lift, is_rotation, rotation_from_angles,
+    Actor, ActorChange, ActorRef, Angles, Behaviour, FileRule, Handle, Lift, is_rotation, rotation_from_angles,
     rotation_to_angles,
 };
 pub use lights::{LIGHT_FRAMES, LIGHTS_MAX, LightEntry, LightTable, site_lights};
@@ -800,6 +800,22 @@ pub(crate) fn publish_rule<T: Send + Sync + 'static>(name: &str, table: Option<B
     }
 }
 
+/// The actor's file name, when it is a word of letters, digits and `_` (a torn record's bytes are not). Any thread.
+pub(crate) fn file_name(actor: u64, buf: &mut [u8; NAME_MAX]) -> Option<&str> {
+    let p = layout::FILE.read(actor).filter(|&p| p != 0)?;
+    for i in 0..NAME_MAX {
+        let ch = mem::read::<u8>(p, i as u64)?;
+        if ch == 0 {
+            return if i == 0 { None } else { std::str::from_utf8(&buf[..i]).ok() };
+        }
+        if !(ch.is_ascii_alphanumeric() || ch == b'_') {
+            return None;
+        }
+        buf[i] = ch;
+    }
+    None
+}
+
 /// Turns the site and the poll on or off (`game_actors_watch`). Off, the list is emptied (no events), and the next on
 /// starts from nothing, so each actor live then is spawned again.
 pub fn watch(main: &MainThread, on: bool) {
@@ -871,6 +887,9 @@ impl ActorsGame for crate::Game {
     }
     fn at_address(&self, main: &MainThread, address: u64, serial: u32) -> Option<Actor> {
         STATE.borrow(main).list().by_address(address, serial).cloned()
+    }
+    fn hide_by_file(&self, main: &MainThread, rule: FileRule, on: bool) -> bool {
+        crate::materials::set_file_rule(main, rule, on)
     }
 }
 

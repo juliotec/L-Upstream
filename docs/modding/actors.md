@@ -712,6 +712,23 @@ setMaterialVisible(link.actor, "Mt_Hairs", false);   // his hair, from his next 
   as the game last set it, so a material the game hid meanwhile (a tunic put on over the one it replaces) stays hidden.
   Several mods may hide the same material: it is shown when none hides it. A mod hides at most 64 materials at once
   (LimitError).
+- **From the first frame: `hideByFile`.** A mod hears of a new actor after the game has drawn it once, so a part hidden
+  with `setMaterialVisible` is seen for one frame on each new actor; the pause menu's Equipment page makes new ones at
+  every change of gear. `hideByFile(file, material, true)` (the permission `actors.write`) asks it once, ahead: every
+  actor made from that file has the material hidden from its first frame, `"*"` for every material.
+  `hideByFile(file, material, false)` takes it away, and so does the mod stopping. At most 64 a mod (LimitError).
+  True says the hide was taken, not that every part is hidden: all mods' hides together have room for about 1,024
+  materials of live actors (each unit of a model its own). Past that, new parts stay visible, some of a model's among
+  them, until others are given back or their actors are gone. Apart from that, at most 1,024 materials can be newly
+  taken in one frame, whatever room is left: the rest, which may be part of a model, are still seen that frame and
+  tried again at their actors' next updates. So name the materials, not `"*"`, for a file many actors share.
+
+  ```ts
+  import { hideByFile } from "longshot/actors";
+
+  hideByFile("Player_Adult", "Mt_Hairs", true);  // on every Player_Adult, from its first frame
+  hideByFile("PouchPlayer_Adult", "*", true);   // the Equipment page's Link, all of him
+  ```
 - `materials(actor)` says a material is shown when any unit of the model that has it shows it.
 - **A sub-model folded into the actor's own model is not listed.** Some models fold their sub-models into one (the
   Giant's Knife folds its broken blade). A material only in a folded sub-model is not in `materials(actor)`, and

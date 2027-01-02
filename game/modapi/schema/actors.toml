@@ -438,6 +438,32 @@ doc = """The animation slots' stable names and their indices (Link's): `animSlot
 name's or any other; `animation` lists the slots an actor has."""
 
 [[function]]
+name = "hideByFile"
+since = "0.1"
+permission = "actors.write"
+contexts = ["mod"]
+doc = """Hides one material, or every one, of each actor made from the file, from the first frame the game draws it: \
+an actor made later (the pause menu makes a new one for each change of gear) is never seen with it, where \
+`setMaterialVisible` can only hide it once the mod has heard of the actor, a frame later. One there already hides it \
+from its next frame. Asked once, in any mode (the title screen too), it stays until `hideByFile(file, material, false)` \
+or the mod stopping; each material is then as the game last set it, unless a mod hides it by `setMaterialVisible` or \
+by another `hideByFile`. A file or a material no actor has is no error: it hides nothing. A mod has at most 64 of \
+these at once (LimitError). True says the hide was taken, not that every part is hidden: the hides of all mods \
+together have room for about 1,024 materials of live actors (each unit of a model its own). Past that, new parts stay \
+visible, some of a model's among them, until others are given back or their actors are gone. Apart from that, at most \
+1,024 materials can be newly taken in one frame, whatever room is left: the rest, which may be part of a model, are \
+still seen that frame and tried again at their actors' next updates. So name the materials rather than `*` for a file \
+many actors share. \
+**Preview**: docs/dev/reference/actors.md#hiding-a-part-of-a-model."""
+params = [
+  { name = "file", type = "string", doc = "The actor's file name, as `list` says it in `file`: 1 to 63 letters, digits and `_`." },
+  { name = "material", type = "string", doc = "The material's name, as `setMaterialVisible` takes it; `*` for every material." },
+  { name = "hidden", type = "bool", doc = "True to hide it, false to take the same hide away." },
+]
+returns = { type = "bool", doc = "True when the hide is taken, within the two limits above (or the hide was taken away); false when this game version cannot, or when the mod takes away one it did not ask." }
+throws = ["ArgumentError", "LimitError"]
+
+[[function]]
 name = "animation"
 since = "0.1"
 permission = "actors.read"

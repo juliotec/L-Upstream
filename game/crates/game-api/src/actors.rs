@@ -120,6 +120,15 @@ pub enum ActorChange {
     Dropped,
 }
 
+/// A material hidden on every actor made from a file, from the actor's first frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRule {
+    /// The actor's file name.
+    pub file: String,
+    /// The material's name; `None`: every one.
+    pub material: Option<String>,
+}
+
 /// A game's actors. Main thread. A list is one call, never a call for each actor.
 pub trait ActorsGame: Send + Sync {
     /// The actors listed from now on, or not: told each frame. Off, the list is emptied.
@@ -151,6 +160,12 @@ pub trait ActorsGame: Send + Sync {
     /// The listed actor at this address with this serial (0: any).
     fn at_address(&self, _main: &MainThread, _address: u64, _serial: u32) -> Option<Actor> {
         None
+    }
+    /// Hides the materials `rule` names on every actor of its file, from the actor's first frame on (one there already:
+    /// from its next), or takes the rule away: each is then given back as the game last asked, unless a hide of that
+    /// actor holds it too. False when this game cannot.
+    fn hide_by_file(&self, _main: &MainThread, _rule: FileRule, _on: bool) -> bool {
+        false
     }
 }
 

@@ -262,6 +262,7 @@ pub(crate) struct ActorsService {
     pub(crate) holdings: Vec<super::poses::Holding>,
     pub(crate) directings: Vec<super::direct::Directing>,
     pub(crate) hidings: Vec<super::materials::Hiding>,
+    pub(crate) file_hidings: Vec<super::materials::FileHiding>,
     pub(crate) anims: super::animations::Anims,
     /// Link's speed rates held (`player.setSpeedRate`): each mod's own, at most one on every path and one for each
     /// gait a mod, multiplied together into the core's ([`Services::speed_rates_publish`]).
@@ -1896,6 +1897,10 @@ impl ActorsApi for Services {
         visible: bool,
     ) -> ApiResult<bool> {
         self.material_set_visible(cx, actor, material, visible)
+    }
+
+    fn hide_by_file(&self, cx: &mut CallCx<'_>, file: &str, material: &str, hidden: bool) -> ApiResult<bool> {
+        self.materials_hide_by_file(cx, file, material, hidden)
     }
 
     fn anim_slots(&self, _cx: &mut CallCx<'_>) -> ApiResult<AnimSlots> {

@@ -24,15 +24,21 @@
 //! **The model's units.** A model may be made again, and its units with it. They are matched each frame one by one
 //! (the unit and its model resource): a unit that stays keeps what was seen of it, a new one with a material of that
 //! name takes the hide, and a hide that finds no unit for a while waits for them.
+//!
+//! **By file, from the first frame.** A hide asked of an actor waits for a mod to hear of it, one frame after the game
+//! first drew it. A rule ([`FileRule`]: an actor's file name and a material's, or every one) is in the table before the
+//! actor is there, so the site makes it at the actor's first update and notes what it found ([`Early`]). The main thread
+//! takes the notes once a frame and holds each as it holds any other hide, until no rule and no mod asks for it.
 
 use std::cell::Cell;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use game_api::actors::FileRule;
 use game_sites::{MainCell, MainThread};
 use guest::GuestCtx;
 
-use crate::actors::{has_actor_vtable, is_game_actor, ptr, publish_rule};
+use crate::actors::{file_name, has_actor_vtable, is_game_actor, ptr, publish_rule};
 use crate::call;
 use crate::layout::actors as actor_layout;
 use crate::layout::materials as layout;
@@ -42,6 +48,8 @@ use crate::mem;
 
 /// Materials hidden at once, every mod's together.
 pub const HIDDEN_MAX: usize = 256;
+/// Entries the table holds before the rules by file take no new actor.
+const ENTRIES_MAX: usize = 1024;
 /// A material's name holds 1 to this many bytes less one (printable ASCII, no space).
 pub const NAME_MAX: usize = 64;
 /// Frames a unit away from its actor's model is waited for, each its own, once the model has units again without it:
@@ -120,11 +128,51 @@ impl PartialEq for MaterialEntry {
     }
 }
 
+/// Whether the rule names this material.
+fn takes(rule: &FileRule, material: &str) -> bool {
+    rule.material.as_deref().is_none_or(|m| m == material)
+}
+
+/// What the site hid for a [`FileRule`] before the main thread knew of the actor.
+#[derive(Debug)]
+struct Early {
+    actor: u64,
+    components: u64,
+    unit: u64,
+    resource: u64,
+    index: u16,
+    name: String,
+    /// The game's own state ([`GAME_SHOWN`], [`GAME_HIDDEN`]).
+    game: u8,
+}
+
+/// The sites' notes, until the main thread takes them.
+type Notes = Arc<Mutex<Vec<Early>>>;
+
 /// The table the sites `actors.material` and `actors.materialSet` read: its entries sorted by actor.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct MaterialTable {
     /// Sorted by actor.
     pub e: Vec<MaterialEntry>,
+    /// The hides by file.
+    pub rules: Vec<FileRule>,
+    early: Notes,
+}
+
+impl PartialEq for MaterialTable {
+    fn eq(&self, o: &Self) -> bool {
+        self.e == o.e && self.rules == o.rules && Arc::ptr_eq(&self.early, &o.early)
+    }
+}
+
+/// The rules of the actor's file.
+fn rules_of(rules: &[FileRule], actor: u64) -> Vec<&FileRule> {
+    if rules.is_empty() {
+        return Vec::new();
+    }
+    let mut buf = [0; crate::actors::NAME_MAX];
+    let Some(file) = file_name(actor, &mut buf) else { return Vec::new() };
+    rules.iter().filter(|r| r.file == file).collect()
 }
 
 // ---- the game's memory ----
@@ -247,7 +295,11 @@ fn site_with(table: &MaterialTable, actor: u64, mut set: impl FnMut(u64, u16, bo
     // (still the actor it was found in; its model's units now, each with the setter and the entry's resource: a unit of
     // a model made again this frame, before the main thread finds the new ones, is no longer among them, or is another
     // model's at the same address, and is never called)
-    if mine.is_empty() || !has_actor_vtable(actor) {
+    if (mine.is_empty() && table.rules.is_empty()) || !has_actor_vtable(actor) {
+        return;
+    }
+    let rules = rules_of(&table.rules, actor);
+    if mine.is_empty() && rules.is_empty() {
         return;
     }
     let live = units(actor);
@@ -266,7 +318,11 @@ fn site_with(table: &MaterialTable, actor: u64, mut set: impl FnMut(u64, u16, bo
                 game.store(GAME_SHOWN, Ordering::Relaxed);
                 set(e.unit, e.index, false)
             } else {
-                let _ = game.compare_exchange(GAME_UNKNOWN, GAME_HIDDEN, Ordering::Relaxed, Ordering::Relaxed);
+                if game.load(Ordering::Relaxed) == GAME_UNKNOWN {
+                    // (hidden by a rule meanwhile, with the table before this one: the note has the game's state)
+                    let seen = noted(&table.early, e).unwrap_or(GAME_HIDDEN);
+                    let _ = game.compare_exchange(GAME_UNKNOWN, seen, Ordering::Relaxed, Ordering::Relaxed);
+                }
                 true
             }
         } else {
@@ -279,6 +335,64 @@ fn site_with(table: &MaterialTable, actor: u64, mut set: impl FnMut(u64, u16, bo
         };
         if made {
             e.shared.made.fetch_max(e.generation, Ordering::Release);
+        }
+    }
+    if !rules.is_empty() && entries.len() < ENTRIES_MAX {
+        hide_early(&table.early, &rules, actor, mine, &live, set);
+    }
+}
+
+/// The game's own state of the entry's material, when a note the main thread has not taken yet has it.
+fn noted(early: &Notes, e: &MaterialEntry) -> Option<u8> {
+    let notes = early.lock().unwrap_or_else(PoisonError::into_inner);
+    let of = |n: &&Early| {
+        (n.actor, n.components, n.unit, n.resource, n.index) == (e.actor, e.components, e.unit, e.resource, e.index)
+    };
+    notes.iter().find(of).map(|n| n.game)
+}
+
+/// The materials the actor's file's rules name that no entry of the table holds yet, hidden now and noted for the main
+/// thread: an actor's first update, or a model made again since the table was published.
+fn hide_early(
+    early: &Notes,
+    rules: &[&FileRule],
+    actor: u64,
+    mine: &[MaterialEntry],
+    live: &[u64],
+    mut set: impl FnMut(u64, u16, bool) -> bool,
+) {
+    let Some(components) = ptr(actor, actor_layout::COMPONENTS) else { return };
+    for &unit in live {
+        let Some((resource, _)) = resource(unit) else { continue };
+        for (i, name) in names(unit).into_iter().enumerate() {
+            let Ok(index) = u16::try_from(i) else { break };
+            if name.is_empty()
+                || !rules.iter().any(|r| takes(r, &name))
+                || mine.iter().any(|e| (e.unit, e.resource, e.index) == (unit, resource, index))
+            {
+                continue;
+            }
+            let Some(now) = shown(unit, index) else { continue };
+            {
+                // (let go before the setter runs)
+                let mut notes = early.lock().unwrap_or_else(PoisonError::into_inner);
+                let known = notes.iter().position(|n| {
+                    (n.actor, n.components, n.unit, n.resource, n.index) == (actor, components, unit, resource, index)
+                });
+                match known {
+                    Some(k) if now => notes[k].game = GAME_SHOWN,
+                    Some(_) => {}
+                    None if notes.len() >= ENTRIES_MAX => return,
+                    None => {
+                        let game = if now { GAME_SHOWN } else { GAME_HIDDEN };
+                        notes.push(Early { actor, components, unit, resource, index, name, game });
+                    }
+                }
+            }
+            if now {
+                // (one the setter does not take is hidden once the main thread holds it)
+                set(unit, index, false);
+            }
         }
     }
 }
@@ -294,6 +408,7 @@ pub fn site_set(table: &MaterialTable, unit: u64, index: u32, shown: bool) -> bo
         return shown;
     }
     let mut out = shown;
+    let mut held = false;
     for e in table.e.iter().filter(|e| e.unit == unit && u32::from(e.index) == index) {
         if ptr(e.actor, actor_layout::COMPONENTS) != Some(e.components)
             || !is_unit_of(unit, e.resource)
@@ -301,9 +416,23 @@ pub fn site_set(table: &MaterialTable, unit: u64, index: u32, shown: bool) -> bo
         {
             continue;
         }
+        held = true;
         e.shared.game.store(if shown { GAME_SHOWN } else { GAME_HIDDEN }, Ordering::Relaxed);
         if e.hide {
             out = false;
+        }
+    }
+    if !held && !table.rules.is_empty() {
+        // (hidden by file this frame, not in the table yet)
+        let mut notes = table.early.lock().unwrap_or_else(PoisonError::into_inner);
+        for n in notes.iter_mut().filter(|n| n.unit == unit && u32::from(n.index) == index) {
+            if ptr(n.actor, actor_layout::COMPONENTS) == Some(n.components)
+                && is_unit_of(unit, n.resource)
+                && units(n.actor).contains(&unit)
+            {
+                n.game = if shown { GAME_SHOWN } else { GAME_HIDDEN };
+                out = false;
+            }
         }
     }
     out
@@ -334,7 +463,11 @@ struct Hidden {
     actor: u64,
     components: u64,
     name: String,
-    /// Held hidden (else being given back, until the site has made it in each unit).
+    /// A mod asked it of this actor.
+    called: bool,
+    /// A [`FileRule`] asks it.
+    ruled: bool,
+    /// Held hidden, while either asks (else being given back, until the site has made it in each unit).
     held: bool,
     /// The intent's number ([`MaterialEntry::generation`]): each hide and release a new one.
     generation: u32,
@@ -346,6 +479,61 @@ struct Hidden {
 }
 
 impl Hidden {
+    fn new(actor: u64, components: u64, name: &str) -> Self {
+        Self {
+            actor,
+            components,
+            name: name.to_owned(),
+            called: false,
+            ruled: false,
+            held: true,
+            generation: 1,
+            at: Vec::new(),
+            looked: Vec::new(),
+        }
+    }
+
+    /// Held (again).
+    fn hold(&mut self) {
+        if !self.held {
+            self.held = true;
+            self.generation = self.generation.saturating_add(1);
+            // (the units given back already are looked at again: they take the hide again)
+            let at = &self.at;
+            self.looked.retain(|l| at.iter().any(|a| (a.unit, a.resource) == (l.unit, l.resource)));
+        }
+    }
+
+    /// Whether it is one of the [`HIDDEN_MAX`]: a mod asked it of the actor, or it is being given back.
+    fn counts(&self) -> bool {
+        self.called || !self.ruled
+    }
+
+    /// What the site hid and noted, put where it is hidden with the game's state the note has. The unit may be away from
+    /// the model by now, or its name unreadable: [`Hidden::reconcile`] waits for it as for any other.
+    fn adopt(&mut self, n: &Early) {
+        let game = match self.at.iter().find(|a| (a.unit, a.resource, a.index) == (n.unit, n.resource, n.index)) {
+            Some(a) => &a.shared.game,
+            None => {
+                if !self.looked.iter().any(|l| (l.unit, l.resource) == (n.unit, n.resource)) {
+                    self.looked.push(Looked { unit: n.unit, resource: n.resource, away: 0 });
+                }
+                self.at.push(At { unit: n.unit, resource: n.resource, index: n.index, shared: Arc::default() });
+                &self.at[self.at.len() - 1].shared.game
+            }
+        };
+        let _ = game.compare_exchange(GAME_UNKNOWN, n.game, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    /// Held while a mod or a rule asks it, else let go.
+    fn settle(&mut self) {
+        if self.called || self.ruled {
+            self.hold();
+        } else {
+            self.release();
+        }
+    }
+
     /// The model's units matched one by one, by the unit and its resource: one that stays keeps what was seen of it;
     /// one away (not in the model now: a model being made again) keeps it too, waiting for it to come back while the
     /// model has no readable units (its count held), and for [`AWAY_FRAMES`] frames of its own (`frame`: once a frame)
@@ -407,12 +595,15 @@ impl Hidden {
 /// The main thread's own: every hidden material.
 pub(crate) struct Hider {
     hidden: Vec<Hidden>,
+    rules: Vec<FileRule>,
+    /// Made with the first rule.
+    early: Option<Notes>,
     table: Option<MaterialTable>,
 }
 
 impl Hider {
     pub(crate) const fn new() -> Self {
-        Self { hidden: Vec::new(), table: None }
+        Self { hidden: Vec::new(), rules: Vec::new(), early: None, table: None }
     }
 
     /// Hides the material (held until shown again), or shows it again: see [`set_visible`].
@@ -423,7 +614,8 @@ impl Hider {
         let i = self.hidden.iter().position(|h| h.actor == actor && h.name == name);
         if visible {
             if let Some(i) = i {
-                self.hidden[i].release();
+                self.hidden[i].called = false;
+                self.hidden[i].settle();
             }
             return true;
         }
@@ -431,35 +623,27 @@ impl Hider {
             return false;
         }
         let Some(components) = ptr(actor, actor_layout::COMPONENTS) else { return false };
+        let full = self.hidden.iter().filter(|h| h.counts()).count() >= HIDDEN_MAX;
         if let Some(i) = i {
             let h = &mut self.hidden[i];
+            if full && !h.counts() {
+                return false;
+            }
             if h.components != components {
                 h.components = components;
                 h.at.clear();
                 h.looked.clear();
             }
-            if !h.held {
-                h.held = true;
-                h.generation = h.generation.saturating_add(1);
-                // (the units given back already are looked at again: they take the hide again)
-                let at = &h.at;
-                h.looked.retain(|l| at.iter().any(|a| (a.unit, a.resource) == (l.unit, l.resource)));
-            }
+            h.called = true;
+            h.hold();
             h.reconcile(false);
             return true;
         }
-        if self.hidden.len() >= HIDDEN_MAX {
+        if full {
             return false;
         }
-        let mut h = Hidden {
-            actor,
-            components,
-            name: name.to_owned(),
-            held: true,
-            generation: 1,
-            at: Vec::new(),
-            looked: Vec::new(),
-        };
+        let mut h = Hidden::new(actor, components, name);
+        h.called = true;
         h.reconcile(false);
         if h.at.is_empty() {
             return false;
@@ -468,21 +652,62 @@ impl Hider {
         true
     }
 
-    /// Every hide of the actor let go: see [`let_go`].
+    /// Every hide asked of the actor let go: see [`let_go`].
     pub(crate) fn let_go(&mut self, actor: u64) {
         for h in self.hidden.iter_mut().filter(|h| h.actor == actor) {
-            h.release();
+            h.called = false;
+            h.settle();
+        }
+    }
+
+    /// The rule put up, or taken away: see [`set_file_rule`].
+    pub(crate) fn set_rule(&mut self, rule: FileRule, on: bool) -> bool {
+        let i = self.rules.iter().position(|r| *r == rule);
+        match (i, on) {
+            (Some(i), false) => {
+                self.rules.remove(i);
+            }
+            (None, true) if !features() => return false,
+            (None, true) => self.rules.push(rule),
+            _ => {}
+        }
+        true
+    }
+
+    /// What the sites hid by file since the last frame, held from now on as any hide is ([`Hider::frame`] lets go of one
+    /// whose rule went meanwhile).
+    fn adopt(&mut self) {
+        let Some(early) = &self.early else { return };
+        let notes = std::mem::take(&mut *early.lock().unwrap_or_else(PoisonError::into_inner));
+        for n in notes {
+            // (as in `frame`: components unreadable for now are a gap)
+            if !is_game_actor(n.actor) || ptr(n.actor, actor_layout::COMPONENTS).is_some_and(|c| c != n.components) {
+                continue;
+            }
+            let of = |h: &Hidden| h.actor == n.actor && h.components == n.components && h.name == n.name;
+            let i = self.hidden.iter().position(of).unwrap_or_else(|| {
+                self.hidden.push(Hidden::new(n.actor, n.components, &n.name));
+                self.hidden.len() - 1
+            });
+            let h = &mut self.hidden[i];
+            h.hold();
+            h.reconcile(false);
+            h.adopt(&n);
         }
     }
 
     /// Once a frame: see [`frame`]. `publish` puts the table up (`None`: takes it back) and says whether it did.
     pub(crate) fn frame(&mut self, publish: &mut dyn FnMut(Option<Box<MaterialTable>>) -> bool) {
+        self.adopt();
+        let rules = &self.rules;
         self.hidden.retain_mut(|h| {
             // (the actor gone, or made again: its model, and every bit of it, with it; components unreadable for now
             // are a gap, waited out)
             if !is_game_actor(h.actor) || ptr(h.actor, actor_layout::COMPONENTS).is_some_and(|c| c != h.components) {
                 return false;
             }
+            h.ruled = rules_of(rules, h.actor).iter().any(|r| takes(r, &h.name));
+            h.settle();
             h.reconcile(true);
             if h.held {
                 return true;
@@ -491,7 +716,11 @@ impl Hider {
             h.at.retain(|a| a.shared.made.load(Ordering::Acquire) < g);
             !h.at.is_empty()
         });
-        let mut next = MaterialTable::default();
+        if !self.rules.is_empty() {
+            self.early.get_or_insert_default();
+        }
+        let early = self.early.clone().unwrap_or_default();
+        let mut next = MaterialTable { e: Vec::new(), rules: self.rules.clone(), early };
         for h in &self.hidden {
             for a in &h.at {
                 next.e.push(MaterialEntry {
@@ -507,7 +736,7 @@ impl Hider {
             }
         }
         next.e.sort_by_key(|e| e.actor);
-        if next.e.is_empty() {
+        if next.e.is_empty() && next.rules.is_empty() {
             if self.table.is_some() && publish(None) {
                 self.table = None;
             }
@@ -568,6 +797,11 @@ pub fn set_visible(main: &MainThread, actor: u64, name: &str, visible: bool) -> 
     HIDER.borrow(main).set_visible(actor, name, visible)
 }
 
+/// [`game_api::ActorsGame::hide_by_file`]: published with the frame's other hides.
+pub(crate) fn set_file_rule(main: &MainThread, rule: FileRule, on: bool) -> bool {
+    HIDER.borrow(main).set_rule(rule, on)
+}
+
 /// The actor's model's materials, each once, in its order, and whether each is shown now, in any unit
 /// (`game_materials_list`); `None` when this build cannot read them or the actor has no model whose units it knows.
 #[must_use]
@@ -575,9 +809,9 @@ pub fn materials(_main: &MainThread, actor: u64) -> Option<Vec<MaterialState>> {
     Hider::materials(actor)
 }
 
-/// Every hide of the actor let go (the actors' list no longer has it: `game_materials_let_go`): each given back at the
-/// actor's next update, should it come back, and dropped unmade only when the actor is gone or made again, or the unit
-/// is no longer that unit.
+/// Every hide asked of the actor let go (the actors' list no longer has it: `game_materials_let_go`; a rule's stays):
+/// each given back at the actor's next update, should it come back, and dropped unmade only when the actor is gone or
+/// made again, or the unit is no longer that unit.
 pub fn let_go(main: &MainThread, actor: u64) {
     HIDER.borrow(main).let_go(actor);
 }
@@ -587,7 +821,7 @@ pub fn let_go(main: &MainThread, actor: u64) {
 /// with nothing hidden.
 pub fn frame(main: &MainThread) {
     let mut h = HIDER.borrow(main);
-    if h.hidden.is_empty() && h.table.is_none() {
+    if h.hidden.is_empty() && h.rules.is_empty() && h.table.is_none() {
         return;
     }
     h.frame(&mut |t| publish_rule(TABLE, t));
@@ -842,6 +1076,189 @@ mod tests {
         assert!(h.set_visible(actor(0), "Mt_Face", true));
         assert_eq!(frame_of(&mut h), 0);
         assert_eq!(bits(0) & 0b100, 0, "the game's hide kept");
+    }
+
+    /// The `k`-th actor's file name.
+    fn put_file(k: u64, name: &str) {
+        let text = MISC + 0x9_0000 + k * 0x100;
+        fake::write(text, name.as_bytes());
+        fake::write(text + name.len() as u64, &[0]);
+        fake::write_u64(actor(k) + actor_layout::FILE.offset(), text);
+    }
+
+    fn rule(file: &str, material: Option<&str>) -> FileRule {
+        FileRule { file: file.into(), material: material.map(Into::into) }
+    }
+
+    /// The actor's update, the table as it was published before.
+    fn update(h: &Hider) -> usize {
+        h.table.clone().map_or(0, |t| update_with(&t))
+    }
+
+    #[test]
+    fn a_rule_by_file_hides_at_the_first_update_and_gives_back() {
+        materials_world();
+        put_file(0, "Armor_A");
+        let mut h = Hider::new();
+        assert!(h.set_rule(rule("Armor_A", Some("Mt_Hair")), true));
+        frame_without_update(&mut h);
+        assert!(h.hidden.is_empty(), "the main thread knows of no actor yet");
+        assert_eq!(update(&h), 1);
+        assert_eq!(bits(0), !0b10, "hidden at the actor's first update");
+        // (before the main thread has it: the game's show is kept back, and the site has nothing more to do)
+        assert!(!game_set_hooked(&h, unit(0), 1, true));
+        assert_eq!(update(&h), 0);
+        assert_eq!(frame_of(&mut h), 0);
+        assert!(!game_set_hooked(&h, unit(0), 1, true), "held from then on");
+        assert!(h.set_rule(rule("Armor_A", Some("Mt_Hair")), false));
+        assert_eq!(frame_of(&mut h), 1);
+        assert_eq!(bits(0), u32::MAX, "given back shown, as the game had it");
+        frame_of(&mut h);
+        assert!(h.hidden.is_empty() && h.table.is_none());
+    }
+
+    #[test]
+    fn a_rule_taken_away_before_its_hide_is_held_is_given_back() {
+        materials_world();
+        put_file(0, "Armor_A");
+        game_set(0, 2, false);
+        let mut h = Hider::new();
+        h.set_rule(rule("Armor_A", None), true);
+        frame_without_update(&mut h);
+        assert_eq!(update(&h), 2, "every material; the one the game hid is hidden already");
+        assert_eq!(bits(0), !0b111);
+        h.set_rule(rule("Armor_A", None), false);
+        assert_eq!(frame_of(&mut h), 2);
+        assert_eq!(bits(0), !0b100, "the game's own hide kept");
+    }
+
+    #[test]
+    fn a_rule_is_of_its_file_and_material_only() {
+        materials_world();
+        let mut h = Hider::new();
+        h.set_rule(rule("Armor_A", Some("Mt_Hair")), true);
+        h.set_rule(rule("Armor_B", None), true);
+        assert_eq!(frame_of(&mut h), 0, "no file name");
+        put_file(0, "Armor_AB");
+        assert_eq!(frame_of(&mut h), 0);
+        assert_eq!(bits(0), u32::MAX);
+    }
+
+    #[test]
+    fn a_rule_and_a_mods_own_hide_each_hold_it() {
+        materials_world();
+        put_file(0, "Armor_A");
+        let mut h = Hider::new();
+        assert!(h.set_visible(actor(0), "Mt_Hair", false));
+        h.set_rule(rule("Armor_A", Some("Mt_Hair")), true);
+        frame_of(&mut h);
+        h.set_visible(actor(0), "Mt_Hair", true);
+        assert_eq!(frame_of(&mut h), 0);
+        assert_eq!(bits(0), !0b10, "the rule still holds it");
+        h.let_go(actor(0));
+        frame_of(&mut h);
+        assert_eq!(bits(0), !0b10, "the list let the actor go: the rule stays");
+        assert!(h.set_visible(actor(0), "Mt_Hair", false));
+        h.set_rule(rule("Armor_A", Some("Mt_Hair")), false);
+        frame_of(&mut h);
+        assert_eq!(bits(0), !0b10, "the mod's own still holds it");
+        h.set_visible(actor(0), "Mt_Hair", true);
+        frame_of(&mut h);
+        assert_eq!(bits(0), u32::MAX);
+    }
+
+    #[test]
+    fn a_rule_takes_a_model_made_again_at_its_first_update() {
+        materials_world();
+        put_file(0, "Armor_A");
+        let mut h = Hider::new();
+        h.set_rule(rule("Armor_A", Some("Mt_Hair")), true);
+        frame_of(&mut h);
+        frame_of(&mut h);
+        remake_unit(0, &["Mt_Hair", "Mt_Body"]);
+        assert_eq!(update(&h), 1, "with the table published before it");
+        assert_eq!(bits(0), !0b1);
+    }
+
+    #[test]
+    fn a_rules_hide_of_a_unit_away_when_it_is_taken_over_is_given_back() {
+        for ended_while_away in [false, true] {
+            materials_world();
+            put_file(0, "Armor_A");
+            let mut h = Hider::new();
+            h.set_rule(rule("Armor_A", Some("Mt_Hair")), true);
+            frame_without_update(&mut h);
+            assert_eq!(update(&h), 1);
+            set_units(0, &[]);
+            if ended_while_away {
+                h.set_rule(rule("Armor_A", Some("Mt_Hair")), false);
+            }
+            frame_of(&mut h);
+            set_units(0, &[unit(0)]);
+            frame_of(&mut h);
+            h.set_rule(rule("Armor_A", Some("Mt_Hair")), false);
+            frame_of(&mut h);
+            assert_eq!(bits(0), u32::MAX, "given back shown (ended while away: {ended_while_away})");
+        }
+    }
+
+    #[test]
+    fn a_rules_hide_with_its_name_unreadable_when_it_is_taken_over_is_given_back() {
+        materials_world();
+        put_file(0, "Armor_A");
+        let mut h = Hider::new();
+        h.set_rule(rule("Armor_A", Some("Mt_Hair")), true);
+        frame_without_update(&mut h);
+        assert_eq!(update(&h), 1);
+        let (res, _) = resource(unit(0)).unwrap();
+        let record = ptr(res, layout::FMDL_MATERIALS).unwrap() + layout::MATERIAL_SIZE;
+        fake::write(record, b"none");
+        frame_without_update(&mut h);
+        fake::write(record, b"FMAT");
+        frame_of(&mut h);
+        h.set_rule(rule("Armor_A", Some("Mt_Hair")), false);
+        frame_of(&mut h);
+        assert_eq!(bits(0), u32::MAX);
+    }
+
+    #[test]
+    fn a_rules_hide_made_with_the_old_table_keeps_the_games_state() {
+        materials_world();
+        put_file(0, "Armor_A");
+        let mut h = Hider::new();
+        h.set_rule(rule("Armor_A", Some("Mt_Hair")), true);
+        frame_of(&mut h);
+        frame_of(&mut h);
+        let old = h.table.clone().unwrap();
+        put_unit2(0);
+        // (the main thread finds the new unit while a worker still has the table before it)
+        frame_without_update(&mut h);
+        assert_eq!(update_with(&old), 1);
+        assert_eq!(update(&h), 0, "hidden already, by the rule and not by the game");
+        h.set_rule(rule("Armor_A", Some("Mt_Hair")), false);
+        frame_of(&mut h);
+        assert_eq!((bits(0), bits_of(unit2(0))), (u32::MAX, u32::MAX));
+    }
+
+    #[test]
+    fn a_mods_own_hide_counts_under_a_rule_too() {
+        materials_world();
+        put_file(0, "Armor_A");
+        let mut h = Hider::new();
+        h.set_rule(rule("Armor_A", Some("Mt_Hair")), true);
+        frame_of(&mut h);
+        frame_of(&mut h);
+        assert!(h.hidden.len() == 1 && !h.hidden[0].counts());
+        for i in 0..HIDDEN_MAX {
+            let mut other = Hidden::new(actor(1), components(1), &format!("Mt_{i}"));
+            (other.called, other.ruled) = (true, true);
+            h.hidden.push(other);
+        }
+        assert!(!h.set_visible(actor(0), "Mt_Hair", false), "the most there can be, a rule over each or not");
+        h.hidden.pop();
+        assert!(h.set_visible(actor(0), "Mt_Hair", false));
+        assert!(h.set_visible(actor(0), "Mt_Hair", false), "held already");
+        assert!(!h.set_visible(actor(0), "Mt_Face", false));
     }
 
     #[test]

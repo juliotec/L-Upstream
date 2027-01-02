@@ -281,7 +281,9 @@ pub fn has(name: &str) -> bool {
         "actors.direct" | "actors.letGo" | "actors.info.directedBy" => actors_have(Actors::LIST),
         "actors.attach" | "actors.detach" | "actors.attached" => crate::attach::features() && actors_have(Actors::LIST),
         "actors.answer" => crate::queries::features() != 0 && actors_have(Actors::LIST),
-        "actors.materials" | "actors.setMaterialVisible" => crate::materials::features() && actors_have(Actors::LIST),
+        "actors.materials" | "actors.setMaterialVisible" | "actors.hideByFile" => {
+            crate::materials::features() && actors_have(Actors::LIST)
+        }
         "actors.pose" | "actors.poseBone" | "actors.setPose" | "actors.clearPose" => {
             crate::pose::features().pose && actors_have(Actors::LIST)
         }
@@ -350,7 +352,7 @@ fn sites_of(name: &str) -> &'static [&'static str] {
             &["actors.pose", "actors.poseInline", "actors.poseLoop", "actors.poseCall", "actors.poseCallOther"]
         }
         "actors.freeze" => &["actors.hold"],
-        "actors.setMaterialVisible" => &["actors.material"],
+        "actors.setMaterialVisible" | "actors.hideByFile" => &["actors.material"],
         // (Link's speed rate scales the speeds the game sets on his controller at these sites, as Movement speed does:
         //  all four are needed, `has` checks that; any one here only lets that check run)
         "player.setSpeedRate" | "player.clearSpeedRate" | "player.state.gait" => &SPEED_SITES,
