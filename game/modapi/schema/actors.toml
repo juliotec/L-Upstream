@@ -418,9 +418,9 @@ hides it. A part that shares its material with others (a cap drawn with the tuni
 cannot be hidden alone. The name is the model's (`materials`, `Longshot.exe mod shapes`); an actor's named groups of \
 materials (`EquipmentUserParam`'s, which its gear hides) are read with `read.component`, by the file name of the \
 actor whose pack holds them. A mod hides at most 64 materials at once (LimitError); all mods together at most 256 \
-(past that, false). A new hide is made in play only: outside play, for an actor gone, or a model with no such \
-material, false. Showing again one the mod hides, or hiding again one it holds, is true outside play too, so a mod \
-can let go in any mode. \
+(past that, false). A new hide is made while a map is loaded, in the pause menu and in a cutscene too: on the title \
+screen, while a map loads, for an actor gone, or a model with no such material, false. Showing again one the mod \
+hides, or hiding again one it holds, is true in any mode, so a mod can always let go. \
 **Preview**: docs/dev/reference/actors.md#hiding-a-part-of-a-model."""
 params = [
   { name = "actor", type = "Actor", doc = "The actor, Link too." },

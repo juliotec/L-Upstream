@@ -136,10 +136,10 @@ fn a_pack_s_images_replace_the_textures_they_name() {
     );
     assert!(by.contains_key("UI/B.bntx.zs:Shared"), "the long form, any case");
     // (the images: the PNG decoded, a broken KTX2 refused with its reason)
-    let img = image(&disk, &g, grass, 0, &mut Vec::new()).unwrap();
+    let img = image(&disk, &g, grass, 0, &mut Originals::new(), &mut Vec::new()).unwrap();
     assert_eq!((img.width, img.height, img.rgba), (2, 1, vec![1, 2, 3, 4, 5, 6, 7, 8]));
     let rock = by["Tex/Rock_B_Nrm/Rock_B_Nrm.bntx.zs:Rock_B_Nrm"];
-    assert_eq!(image(&disk, &g, rock, 0, &mut Vec::new()).unwrap_err(), "not a KTX2 file");
+    assert_eq!(image(&disk, &g, rock, 0, &mut Originals::new(), &mut Vec::new()).unwrap_err(), "not a KTX2 file");
 
     // (a second start: the numbers from the cache, no game file read; the index as it was)
     let g2 = game();
@@ -224,7 +224,7 @@ fn a_recolour_replaces_the_game_s_own_texture_with_it_recoloured() {
     assert_eq!((r.hash, r.size, r.mod_id.as_str()), (rules::full_hash(data), data.len() as u64, "a/paint"));
     assert_eq!(r.recolour.as_ref().map(|c| (c.file.as_str(), c.name.as_str())), Some((file, "Grass_A_Alb")));
     // (its image: the served texture decoded, then recoloured; the alpha the decoder gave kept)
-    let img = image(&disk, &g, r, 0, &mut Vec::new()).unwrap();
+    let img = image(&disk, &g, r, 0, &mut Originals::new(), &mut Vec::new()).unwrap();
     let decoded = match g.decode(0, 16, 16, 0, data) {
         Decoded::Done(px) => px,
         other => panic!("{other:?}"),
@@ -245,12 +245,67 @@ fn a_recolour_replaces_the_game_s_own_texture_with_it_recoloured() {
     assert!(lines(&s).contains("a/paint: Tex/Grass_A_Alb/Grass_A_Alb.bntx.zs:Grass_A_Alb is not recoloured: b/pack's"));
     // (no decoder: no image, the reason said)
     let none = FakeGame { decoder: None, ..game() };
-    assert_eq!(image(&disk, &none, r, 0, &mut Vec::new()).unwrap_err(), "the renderer's texture decoder is not there");
+    assert_eq!(
+        image(&disk, &none, r, 0, &mut Originals::new(), &mut Vec::new()).unwrap_err(),
+        "the renderer's texture decoder is not there"
+    );
     // (a mod's file put in the game's place after the recolour was worked out: its data is not recoloured for the old id)
     let mut switched = game();
     switched.layer.insert(file.into(), ("/mods/x/romfs/Grass".into(), tex("Grass_A_Alb", 16, 16, 9), 1));
-    let why = image(&disk, &switched, r, 0, &mut Vec::new()).unwrap_err();
+    let why = image(&disk, &switched, r, 0, &mut Originals::new(), &mut Vec::new()).unwrap_err();
     assert!(why.contains("changed since its recolour was worked out"), "{why}");
+}
+
+#[test]
+fn a_texture_s_next_colour_is_made_from_the_picture_kept_until_its_file_changes() {
+    let disk = MemDisk::new();
+    let g = game();
+    let of = |c| {
+        start(&disk, &g, Path::new(CACHE), &[], &[recolour("Grass_A_Alb", "a/paint", c)], false).replacements.remove(0)
+    };
+    let (red, blue) = (of([255, 0, 0]), of([0, 0, 255]));
+    let mut kept = Originals::new();
+    image(&disk, &g, &red, 0, &mut kept, &mut Vec::new()).unwrap();
+    // (no decoder now: what comes is made from the picture kept, the game's own and not the red one)
+    let none = FakeGame { decoder: None, ..game() };
+    let now = image(&disk, &none, &blue, 0, &mut kept, &mut Vec::new()).unwrap();
+    assert_eq!(now.rgba, image(&disk, &g, &blue, 0, &mut Originals::new(), &mut Vec::new()).unwrap().rgba);
+    let why = image(&disk, &none, &blue, 8, &mut kept, &mut Vec::new()).unwrap_err();
+    assert!(why.contains("over the 8 a side"), "{why}");
+    // (a mod's file in its place: read again, and refused)
+    let mut switched = game();
+    let file = "Tex/Grass_A_Alb/Grass_A_Alb.bntx.zs";
+    switched.layer.insert(file.into(), ("/mods/x/romfs/Grass".into(), tex("Grass_A_Alb", 16, 16, 9), 1));
+    let why = image(&disk, &switched, &red, 0, &mut kept, &mut Vec::new()).unwrap_err();
+    assert!(why.contains("changed since its recolour was worked out"), "{why}");
+    kept.set_on(false);
+    assert!(image(&disk, &none, &blue, 0, &mut kept, &mut Vec::new()).is_err(), "none kept");
+    // (the renderer's image of a recolour taken away meanwhile: made, and its picture not kept)
+    image(&disk, &g, &blue, 0, &mut kept, &mut Vec::new()).unwrap();
+    assert!(kept.kept.is_empty(), "none kept after the last recolour went");
+    kept.set_on(true);
+    image(&disk, &g, &blue, 0, &mut kept, &mut Vec::new()).unwrap();
+    image(&disk, &none, &red, 0, &mut kept, &mut Vec::new()).unwrap();
+}
+
+#[test]
+fn the_pictures_kept_stay_within_their_budget() {
+    let of = |n: usize| Original {
+        served: Served { source: n.to_string(), size: 1, mtime: 0 },
+        name: "A".into(),
+        shape: Shape::default(),
+        matched: (1, 1),
+    };
+    let img = |len: usize| Image { width: 1, height: 1, rgba: vec![0; len] };
+    let mut kept = Originals::new();
+    for n in 0..3 {
+        kept.keep(of(n), &img(ORIGINALS_MAX / 3));
+    }
+    assert!(kept.get(&of(0)).is_some(), "all three fit; the first used last now");
+    kept.keep(of(3), &img(ORIGINALS_MAX / 3));
+    assert_eq!([0, 1, 2, 3].map(|n| kept.get(&of(n)).is_some()), [true, false, true, true], "the longest unused went");
+    kept.keep(of(4), &img(ORIGINALS_MAX + 1));
+    assert!(kept.get(&of(4)).is_none() && kept.get(&of(0)).is_some(), "one over the budget is not kept");
 }
 
 #[test]
@@ -262,7 +317,7 @@ fn a_mod_s_resized_texture_is_recoloured_as_its_own_header_says() {
     g.layer.insert(file.into(), ("/mods/x/romfs/Grass".into(), tex("Grass_A_Alb", 32, 8, 9), 1));
     let s = start(&disk, &g, Path::new(CACHE), &[], &[recolour("Grass_A_Alb", "a/paint", [255, 0, 0])], false);
     let r = &s.replacements[0];
-    let img = image(&disk, &g, r, 0, &mut Vec::new()).unwrap();
+    let img = image(&disk, &g, r, 0, &mut Originals::new(), &mut Vec::new()).unwrap();
     assert_eq!((img.width, img.height), (32, 8));
     // (numbers taken from the kept file name the same picture)
     let again = start(&disk, &g, Path::new(CACHE), &[], &[recolour("Grass_A_Alb", "a/paint", [255, 0, 0])], false);
@@ -273,7 +328,7 @@ fn a_mod_s_resized_texture_is_recoloured_as_its_own_header_says() {
     let other = Recoloured { shape: Shape { gobs: c.shape.gobs + 1, ..c.shape }, ..c };
     let other = Replacement { recolour: Some(other), ..r.clone() };
     assert_ne!(other, *r);
-    let why = image(&disk, &g, &other, 0, &mut Vec::new()).unwrap_err();
+    let why = image(&disk, &g, &other, 0, &mut Originals::new(), &mut Vec::new()).unwrap_err();
     assert!(why.contains("changed since its recolour was worked out"), "{why}");
 }
 
@@ -315,12 +370,16 @@ fn a_part_that_picks_nothing_is_said_and_the_others_applied() {
     c.parts.push(nothing);
     let two = start(&disk, &g, Path::new(CACHE), &[], std::slice::from_ref(&c), false);
     let mut warn = Vec::new();
-    let a = image(&disk, &g, &two.replacements[0], 0, &mut warn).unwrap();
+    let a = image(&disk, &g, &two.replacements[0], 0, &mut Originals::new(), &mut warn).unwrap();
     assert!(warn.len() == 1 && warn[0].contains("part 2"), "{warn:?}");
-    assert_eq!(a.rgba, image(&disk, &g, &one.replacements[0], 0, &mut Vec::new()).unwrap().rgba);
+    assert_eq!(a.rgba, image(&disk, &g, &one.replacements[0], 0, &mut Originals::new(), &mut Vec::new()).unwrap().rgba);
     c.parts.remove(0);
     let none = start(&disk, &g, Path::new(CACHE), &[], &[c], false);
-    assert!(image(&disk, &g, &none.replacements[0], 0, &mut Vec::new()).unwrap_err().contains("none of its pixels"));
+    assert!(
+        image(&disk, &g, &none.replacements[0], 0, &mut Originals::new(), &mut Vec::new())
+            .unwrap_err()
+            .contains("none of its pixels")
+    );
 }
 
 #[test]

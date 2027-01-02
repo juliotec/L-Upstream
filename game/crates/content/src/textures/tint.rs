@@ -64,7 +64,7 @@ pub fn lin(c: [u8; 3]) -> [f32; 3] {
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
 pub fn srgb(l: [f32; 3]) -> [u8; 3] {
     let t = &tables().srgb;
-    l.map(|v| t[(v.clamp(0.0, 1.0) * TO_SRGB_STEPS as f32).round() as usize])
+    l.map(|v| t[(v.clamp(0.0, 1.0) * TO_SRGB_STEPS as f32 + 0.5) as usize])
 }
 
 /// Luma of linear values.
@@ -81,12 +81,25 @@ pub fn hue(c: [f32; 3]) -> (f32, f32) {
     (b.atan2(a).to_degrees().rem_euclid(360.0), a.hypot(b))
 }
 
+/// The cube root of a light (0 for none or less): a guess from the float's bits, then two of Halley's steps, to a few
+/// of an f32's last bits. Each pixel takes several, and the C library's is most of a recolour's time.
+fn cbrt(x: f32) -> f32 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    let step = |y: f32| {
+        let cube = y * y * y;
+        y * (cube + 2.0 * x) / (2.0 * cube + x)
+    };
+    step(step(f32::from_bits(x.to_bits() / 3 + 0x2A51_4067)))
+}
+
 /// Linear RGB to OKLab: lightness, then the green-red and blue-yellow axes.
 #[must_use]
 pub fn oklab(c: [f32; 3]) -> [f32; 3] {
-    let l = (0.412_221_47 * c[0] + 0.536_332_55 * c[1] + 0.051_445_995 * c[2]).max(0.0).cbrt();
-    let m = (0.211_903_5 * c[0] + 0.680_699_5 * c[1] + 0.107_396_96 * c[2]).max(0.0).cbrt();
-    let s = (0.088_302_46 * c[0] + 0.281_718_85 * c[1] + 0.629_978_7 * c[2]).max(0.0).cbrt();
+    let l = cbrt(0.412_221_47 * c[0] + 0.536_332_55 * c[1] + 0.051_445_995 * c[2]);
+    let m = cbrt(0.211_903_5 * c[0] + 0.680_699_5 * c[1] + 0.107_396_96 * c[2]);
+    let s = cbrt(0.088_302_46 * c[0] + 0.281_718_85 * c[1] + 0.629_978_7 * c[2]);
     [
         0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
         1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
@@ -237,17 +250,38 @@ impl Spec {
 /// on the pixels as given, whatever the parts before it did, then they are applied in order: where two pick the same
 /// pixel, the later one goes over the earlier. The places of the parts no pixel is (they change nothing).
 pub fn apply(parts: &[Spec], rgba: &mut [u8]) -> Vec<usize> {
-    let (mut tints, mut none) = (Vec::with_capacity(parts.len()), Vec::new());
-    for (i, p) in parts.iter().enumerate() {
-        match p.tint().fit(rgba) {
-            Some(t) => tints.push(t),
-            None => none.push(i),
+    Fitted::default().apply(parts, rgba)
+}
+
+/// The parts last fitted to a texture, for its next colour: a fit is of the texture's pixels and which of them the part
+/// is, whatever colour they go to and how far. One is for one texture's own pixels.
+#[derive(Debug, Clone, Default)]
+pub struct Fitted(Vec<(Spec, Option<Tint>)>);
+
+impl Fitted {
+    /// [`apply`], the parts fitted only when they are not those fitted last.
+    pub fn apply(&mut self, parts: &[Spec], rgba: &mut [u8]) -> Vec<usize> {
+        let picks = |p: &Spec| Spec { to: [0; 3], strength: 1.0, ..*p };
+        if self.0.len() != parts.len() || self.0.iter().zip(parts).any(|((was, _), p)| *was != picks(p)) {
+            self.0 = parts.iter().map(|p| (picks(p), p.tint().fit(rgba))).collect();
         }
+        let (mut tints, mut none) = (Vec::with_capacity(parts.len()), Vec::new());
+        for (i, (p, (_, fit))) in parts.iter().zip(&self.0).enumerate() {
+            match fit {
+                Some(t) => tints.push(Tint { to: p.to, strength: p.strength, ..*t }.mover()),
+                None => none.push(i),
+            }
+        }
+        recolour(&tints, rgba);
+        none
     }
+}
+
+/// The pixels moved by the tints, in order.
+fn recolour(tints: &[Mover], rgba: &mut [u8]) {
     if tints.is_empty() {
-        return none;
+        return;
     }
-    let tints = &tints;
     std::thread::scope(|s| {
         for part in rgba.chunks_mut(part_bytes(rgba.len())) {
             s.spawn(move || {
@@ -262,7 +296,6 @@ pub fn apply(parts: &[Spec], rgba: &mut [u8]) -> Vec<usize> {
             });
         }
     });
-    none
 }
 
 /// The pixels a thread takes at once, in bytes: the texture in up to 8 parts of at least 16,384 pixels.
@@ -416,7 +449,7 @@ impl Tint {
     pub fn weight(&self, c: [u8; 3]) -> f32 {
         let f = c.map(f32::from);
         let (x, y) = (f[0] - (f[1] + f[2]) / 2.0, ROOT3 / 2.0 * (f[1] - f[2]));
-        let chroma = x.hypot(y);
+        let chroma = (x * x + y * y).sqrt();
         let ramp = ((chroma - self.floor) / (self.full - self.floor)).clamp(0.0, 1.0);
         let by_chroma = if self.grey { 1.0 - ramp } else { ramp };
         if by_chroma <= 0.0 {
@@ -527,39 +560,67 @@ impl Tint {
     #[must_use]
     pub fn rgb(&self, c: [u8; 3]) -> [u8; 3] {
         let l = lin(c);
-        let to = self.over(c, l);
+        let to = self.mover().over(c, l);
         if to == l { c } else { srgb(to) }
     }
 
+    /// What moving a pixel needs of the target, worked out once (a fitted tint's).
+    fn mover(self) -> Mover {
+        let to = lin(self.to);
+        let goal = oklab(to);
+        let keep = self.keep();
+        let turn = if keep > 0.0 {
+            let (by, scale) = (goal[2].atan2(goal[1]) - self.angle, goal[1].hypot(goal[2]) / self.chroma);
+            [by.cos() * scale, by.sin() * scale]
+        } else {
+            [0.0; 2]
+        };
+        Mover { tint: self, to, light: goal[0], keep, turn }
+    }
+}
+
+/// A fitted tint about to move pixels.
+struct Mover {
+    tint: Tint,
+    /// The target, linear.
+    to: [f32; 3],
+    /// Its OKLab lightness.
+    light: f32,
+    /// [`Tint::keep`].
+    keep: f32,
+    /// The turn from the part's mean hue to the target's, times the target's chroma over the part's: its cosine and sine.
+    turn: [f32; 2],
+}
+
+impl Mover {
     /// `at` (linear: what the parts before made of the pixel) moved to where this tint takes the texture's own pixel
     /// `c`, as far as `c` is the part.
     fn over(&self, c: [u8; 3], at: [f32; 3]) -> [f32; 3] {
-        let w = self.weight(c) * self.strength;
-        if w <= 0.0 || self.from <= 0.0 {
+        let w = self.tint.weight(c) * self.tint.strength;
+        if w <= 0.0 || self.tint.from <= 0.0 {
             return at;
         }
         let l = lin(c);
-        let k = luma(l) / self.from;
-        let flat = lin(self.to).map(|v| v * k);
-        let keep = self.keep();
-        let to = if keep > 0.0 { self.turned(l, flat, keep) } else { flat };
+        let k = luma(l) / self.tint.from;
+        let flat = self.to.map(|v| v * k);
+        let to = if self.keep > 0.0 { self.turned(l, flat, k) } else { flat };
         [0, 1, 2].map(|i| at[i] + w * (to[i] - at[i]))
     }
 
     /// The pixel moved as the whole part moves, keeping its own place in it: its hue turned by the angle from the
     /// part's mean hue to the target's, its chroma scaled by the target's over the part's, its lightness following the
-    /// flat tint's as far as the pixel is colourful.
-    fn turned(&self, l: [f32; 3], flat: [f32; 3], keep: f32) -> [f32; 3] {
-        let px = oklab(l);
-        let goal = oklab(lin(self.to));
-        let (c, h) = (px[1].hypot(px[2]), px[2].atan2(px[1]));
-        let own = (c / self.chroma).clamp(0.0, 1.0);
-        let light = px[0] + own * (oklab(flat)[0] - px[0]);
-        let (ct, ht) = (goal[1].hypot(goal[2]), goal[2].atan2(goal[1]));
-        let c2 = (c * ct / self.chroma).min(CHROMA_CAP);
-        let h2 = h + (ht - self.angle);
-        let rel = from_oklab([light, c2 * h2.cos(), c2 * h2.sin()]).map(|v| v.max(0.0));
-        [0, 1, 2].map(|i| flat[i] + keep * (rel[i] - flat[i]))
+    /// flat tint's (the target at `k` times its light) as far as the pixel is colourful.
+    fn turned(&self, l: [f32; 3], flat: [f32; 3], k: f32) -> [f32; 3] {
+        let [light, a, b] = oklab(l);
+        let own = ((a * a + b * b).sqrt() / self.tint.chroma).clamp(0.0, 1.0);
+        // (OKLab's lightness goes by the cube root of the light)
+        let light = light + own * (self.light * cbrt(k) - light);
+        let [cos, sin] = self.turn;
+        let (a, b) = (a * cos - b * sin, a * sin + b * cos);
+        let chroma = (a * a + b * b).sqrt();
+        let cap = if chroma > CHROMA_CAP { CHROMA_CAP / chroma } else { 1.0 };
+        let rel = from_oklab([light, a * cap, b * cap]).map(|v| v.max(0.0));
+        [0, 1, 2].map(|i| flat[i] + self.keep * (rel[i] - flat[i]))
     }
 }
 
@@ -674,6 +735,28 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_fit_gives_each_colour_what_a_fit_of_its_own_does() {
+        let img: Vec<u8> = (0..64u8).flat_map(|i| [60 + i, 90, 40 + i * 2, 255]).collect();
+        let band = Some((100.0, 60.0));
+        let cloth = |to, strength| Spec { to, band, look: Look::Cloth, strength, ..Spec::default() };
+        let whole = |to| Spec { to, look: Look::Whole, ..Spec::default() };
+        let missing = Spec { look: Look::Vivid, light: (0.98, 1.0), ..Spec::default() };
+        let mut kept = Fitted::default();
+        // (new colours, another strength, then other parts)
+        for parts in [
+            vec![cloth([200, 30, 30], 1.0), missing],
+            vec![cloth([30, 30, 200], 1.0), missing],
+            vec![cloth([30, 30, 200], 0.5), missing],
+            vec![whole([30, 200, 30])],
+        ] {
+            let (mut a, mut b) = (img.clone(), img.clone());
+            assert_eq!(kept.apply(&parts, &mut a), apply(&parts, &mut b), "the parts that are not there");
+            assert_eq!(a, b, "{parts:?}");
+            assert_ne!(a, img);
+        }
+    }
+
+    #[test]
     fn a_strength_moves_a_part_that_far() {
         let steel = [196, 200, 206];
         let red_at = |strength: f32| {
@@ -686,6 +769,15 @@ mod tests {
         let mid = (lin(steel)[1] + lin(full)[1]) / 2.0;
         assert!((lin(half)[1] - mid).abs() < 0.01, "half way: {half:?} {full:?}");
         assert_ne!(Spec::default(), Spec { strength: 0.5, ..Spec::default() }, "another image");
+    }
+
+    #[test]
+    fn the_cube_root_is_the_library_s() {
+        for i in 1..=20_000u32 {
+            let x = (i as f32 / 2_000.0).powi(3);
+            assert!((cbrt(x) / x.cbrt() - 1.0).abs() < 1e-6, "{x}: {} {}", cbrt(x), x.cbrt());
+        }
+        assert_eq!((cbrt(0.0), cbrt(-1.0)), (0.0, 0.0));
     }
 
     #[test]
@@ -761,5 +853,19 @@ mod bench {
         let t0 = std::time::Instant::now();
         spec.apply(&mut px);
         eprintln!("768x768 cloth band: {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
+        let own: Vec<u8> = (0..768u32 * 768)
+            .flat_map(|i| {
+                let v = (i.wrapping_mul(2_654_435_761) >> 26) as u8;
+                [45 + v, 25 + v, 85 + v, 255]
+            })
+            .collect();
+        let mut fitted = Fitted::default();
+        for n in 0..4u8 {
+            let mut px = own.clone();
+            let spec = Spec { to: [220, 30, n * 50], look: Look::Whole, ..Spec::default() };
+            let t0 = std::time::Instant::now();
+            fitted.apply(&[spec], &mut px);
+            eprintln!("768x768 whole, colour {n}: {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
+        }
     }
 }

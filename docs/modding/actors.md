@@ -716,9 +716,10 @@ setMaterialVisible(link.actor, "Mt_Hairs", false);   // his hair, from his next 
 - **A sub-model folded into the actor's own model is not listed.** Some models fold their sub-models into one (the
   Giant's Knife folds its broken blade). A material only in a folded sub-model is not in `materials(actor)`, and
   `setMaterialVisible` answers false for it, even when `mod shapes --model` on the sub-model names it.
-- A new hide is made in play only: outside play, for an actor gone, or a model with no such material, false. Showing
-  again one the mod hides, or hiding again one it already holds, is true in any mode, so a mod can let go when the game
-  leaves play.
+- A new hide is made while a map is loaded, in the pause menu (the Equipment page has a Link of its own,
+  `PouchPlayer_Adult`, and his gear) and in a cutscene too. On the title screen, while a map loads, for an actor gone, or
+  a model with no such material, false. Showing again one the mod hides, or hiding again one it already holds, is true
+  in any mode, so a mod can always let go.
 - **Preview**: see [the reference](../dev/reference/actors.md#hiding-a-part-of-a-model) for what game runs confirm.
 
 ## Animations

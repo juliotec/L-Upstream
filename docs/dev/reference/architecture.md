@@ -897,14 +897,15 @@ upscale recipe's job, by texdecode's block-linear and ASTC decoders and its own 
    storage is still what was uploaded (`pack_storage_unchanged`); one written since is looked up at its next upload. A
    texture the GPU wrote keeps the game's content. A decode thread that does not start is tried again 5 s on. Recipes stay the start's, so a pack with one waits for the next start.
 9. **A mod's recolour is a replacement whose image is made.** `gfx.textures.recolour` (`api::services::gfx_textures`)
-   keeps each mod's recolours and hands them to `longshot-game`'s `textures::reload` once they have been still for
-   `SETTLE_FRAMES` frames; `api::textures::start` resolves each as a pack's image is and adds a `Replacement` with a
+   keeps each mod's recolours and hands them to `longshot-game`'s `textures::reload`, a changing one's newest
+   colour every `PACE_FRAMES` frames; `api::textures::start` resolves each as a pack's image is and adds a `Replacement` with a
    `recolour` and no image file, for a texture no pack's image replaces. Its colour is part of the replacement, so a new
    colour is a new id, and the renderer takes it as rule 8 says. While only recolours change, the packs are not looked
    at again: `api::textures::Scan`, what the last look found, is kept and gives the list from it. `game_texture_replacement_image` makes its image on the
    renderer's `lsmod-texdec` thread: level 0 of the texture in the file the game is served, decoded by
-   `hos_texture_decode` (the renderer's decoder, loaded by then), recoloured by `content::textures::tint`. Nothing of it
-   is written.
+   `hos_texture_decode` (the renderer's decoder, loaded by then), recoloured by `content::textures::tint`. The decoded
+   textures recoloured last are kept for their next colour (`api::textures::Originals`, 64 MB at most, let go with the last
+   recolour). Nothing of it is written.
    A texture whose override is ready and whose bytes now take another image (a new colour) holds the one it had
    (`Texture::pack_held`, still counted as a user of it): `pack_view` samples it until the new image is ready, then lets it
    go (`pack_release_held`, the views going stale), so the game's own texels never show in between. A detach lets both go.

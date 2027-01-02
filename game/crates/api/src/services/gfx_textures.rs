@@ -2,9 +2,9 @@
 //!
 //! Each mod's recolours are kept here, by texture, and handed whole to the game side ([`Services::recolours_take`],
 //! `longshot-game`'s runtime, which works the texture packs out again with them: [`crate::textures::start`]). Each
-//! recolour settles on its own: a new colour is handed on once it has been still for [`SETTLE_FRAMES`] frames, so a
-//! colour picker dragged across its range makes the texture again once it rests, not each frame, and one still moving
-//! is handed on as it last settled. A recolour taken away (cleared, or its mod stopped) is handed on at once, whatever
+//! recolour goes at its own pace: a new colour is handed on [`PACE_FRAMES`] frames after its last one was, so one that
+//! keeps changing (a dragged colour picker, a cycle) shows as it moves, the newest colour each time, and the texture is
+//! not made again each frame. The renderer skips a colour a newer one overtakes before its turn. A recolour taken away (cleared, or its mod stopped) is handed on at once, whatever
 //! the others do. The same colour asked again is no change. A recolour is a live effect in the journal: a stopped mod's
 //! are taken away.
 //!
@@ -36,20 +36,22 @@ pub const RECOLOURS_MAX: usize = 256;
 pub const PARTS_MAX: usize = 8;
 /// Clears remembered until the texture index says what they name.
 const CLEARS_MAX: usize = 256;
-/// Frames the recolours stay unchanged before they are handed to the game side.
-pub const SETTLE_FRAMES: i64 = 10;
+/// Frames between two colours of a recolour handed to the game side (the first: after it was asked).
+pub const PACE_FRAMES: i64 = 2;
 
 struct Held {
     texture: String,
     parts: Vec<Spec>,
     live: LiveKey,
     /// When what is shown was asked (the order a later one of a texture wins by): it moves only as a new colour
-    /// settles, so one still moving keeps the place of the colour shown.
+    /// is handed on, so one that waits keeps the place of the colour shown.
     order: u64,
     /// When it was last asked.
     asked: u64,
-    /// The frame of its last change, while it is not handed on yet.
-    changed_at: Option<i64>,
+    /// Its colour changed and is not handed on yet.
+    changed: bool,
+    /// The frame it was last handed on (never yet: it was asked).
+    paced_at: i64,
     /// What was last handed on (`None`: nothing yet).
     shown: Option<(String, Vec<Spec>)>,
 }
@@ -100,7 +102,7 @@ impl TexturesService {
                 self.removed |= was.shown.is_some();
                 gone.push(was.live);
                 if was.shown.is_some() && (h.shown.is_none() || was.order > h.order) {
-                    // (the colour shown stays until the new one settles: the last settled, by whichever name)
+                    // (the colour shown stays until the new one is handed on: the last one handed on, by whichever name)
                     (h.shown, h.order) = (was.shown, was.order);
                 }
             }
@@ -122,6 +124,15 @@ impl TexturesService {
         self.removed |= h.shown.is_some();
         Some(h.live)
     }
+}
+
+/// Whether a texture's name is a colour texture's: `<name>_Alb`, or one of a numbered set of them, `<name>_Alb.0`.
+fn is_colour(name: &str) -> bool {
+    let base = match name.rsplit_once('.') {
+        Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => base,
+        _ => name,
+    };
+    base.to_ascii_lowercase().ends_with("_alb")
 }
 
 /// `#rrggbb` as bytes.
@@ -212,10 +223,10 @@ impl Services {
         parts: Option<Vec<Spec>>,
     ) -> ApiResult<()> {
         let name = texture.rsplit('/').next().unwrap_or(texture);
-        if texture.is_empty() || texture.len() > 512 || !name.to_ascii_lowercase().ends_with("_alb") {
+        if texture.is_empty() || texture.len() > 512 || !is_colour(name) {
             return Err(ApiError::argument(format!(
-                "{:?} is not a colour texture's name: it ends in _Alb (a texture pack's image's name, <name> or \
-                 <file>/<name>)",
+                "{:?} is not a colour texture's name: it ends in _Alb, or _Alb.<number> (a texture pack's image's \
+                 name, <name> or <file>/<name>)",
                 texture.chars().take(80).collect::<String>()
             )));
         }
@@ -245,7 +256,6 @@ impl Services {
         };
         {
             let mut g = self.textures.borrow_mut();
-            let frame = self.frame_no();
             let joined = g.index.is_some();
             g.next += 1;
             let asked = g.next;
@@ -255,13 +265,13 @@ impl Services {
                 if !joined {
                     h.asked = asked; // (the last call on the texture, should it be held by another name too)
                 }
-                return Ok(()); // (the same again: no change, nothing settles anew)
+                return Ok(()); // (the same again: no change)
             }
             if let Some(h) = g.held.get_mut(&key) {
                 h.parts = parts;
                 h.texture = texture.to_owned();
                 h.asked = asked;
-                h.changed_at = Some(frame);
+                h.changed = true;
                 return Ok(());
             }
             let mine = g.held.keys().filter(|(m, _)| m == id).count();
@@ -276,9 +286,10 @@ impl Services {
         {
             let mut g = self.textures.borrow_mut();
             let order = g.next;
-            let changed_at = Some(self.frame_no());
+            let paced_at = self.frame_no();
             let texture = texture.to_owned();
-            g.held.insert(key, Held { texture, parts, live, order, asked: order, changed_at, shown: None });
+            g.held
+                .insert(key, Held { texture, parts, live, order, asked: order, changed: true, paced_at, shown: None });
         }
         self.live_hold(main, id, live, format!("a recolour of {texture}"), move |s, _| {
             s.textures.borrow_mut().remove_live(live);
@@ -298,20 +309,20 @@ impl Services {
         }
     }
 
-    /// The mods' recolours, oldest asked first, when one was taken away or a new colour has been still for
-    /// [`SETTLE_FRAMES`] frames (one still moving goes as it was last handed on, or not at all); `None` while there is
-    /// nothing new to hand on.
+    /// The mods' recolours, oldest asked first, when one was taken away or a new colour's turn has come
+    /// ([`PACE_FRAMES`]; one that waits goes as it was last handed on, or not at all); `None` while there is nothing new
+    /// to hand on.
     pub fn recolours_take(&self) -> Option<Vec<Recolour>> {
         let mut g = self.textures.borrow_mut();
         let frame = self.frame_no();
-        let settled = |h: &Held| h.changed_at.is_some_and(|at| frame >= at + SETTLE_FRAMES);
-        if !g.removed && !g.held.values().any(settled) {
+        let due = |h: &Held| h.changed && frame >= h.paced_at + PACE_FRAMES;
+        if !g.removed && !g.held.values().any(due) {
             return None;
         }
         g.removed = false;
         for h in g.held.values_mut() {
-            if settled(h) {
-                h.changed_at = None;
+            if due(h) {
+                (h.changed, h.paced_at) = (false, frame);
                 h.order = h.asked;
                 h.shown = Some((h.texture.clone(), h.parts.clone()));
             }
@@ -402,6 +413,16 @@ mod tests {
         assert!(parts_of(&serde_json::json!([{ "colour": "#010203" }]), &metal).is_err(), "a list and a select");
     }
 
+    #[test]
+    fn a_numbered_colour_texture_is_one_too() {
+        for name in ["X_Alb", "x_alb", "X_Alb.0", "X_Alb.00", "X_Alb.12"] {
+            assert!(is_colour(name), "{name}");
+        }
+        for name in ["X_Nrm", "X_Nrm.0", "X_Alb.", "X_Alb.a", "X_Alb.0.1", "Alb.0", ""] {
+            assert!(!is_colour(name), "{name}");
+        }
+    }
+
     /// The index of a texture two names name, and of one two files have.
     fn index() -> Arc<Index> {
         let e = |file: &str, name: &str| content::textures::Entry {
@@ -426,7 +447,7 @@ mod tests {
             s.texture_recolour(&main, &id, tex, c.map(|to| vec![Spec { to, ..Spec::default() }])).unwrap();
         };
         let held = || s.textures.borrow().held.len();
-        let settle = || s.frame_no.set(s.frame_no.get() + SETTLE_FRAMES as u64);
+        let settle = || s.frame_no.set(s.frame_no.get() + PACE_FRAMES as u64);
         ask("X_Alb", Some([1, 0, 0]));
         ask("tex/x/X_Alb", Some([2, 0, 0]));
         assert_eq!(held(), 1, "the second call takes the first's place");
@@ -454,7 +475,7 @@ mod tests {
             let id = ModId::new("a/paint");
             for (i, (tex, c)) in calls.iter().enumerate() {
                 if i == settled {
-                    s.frame_no.set(s.frame_no.get() + SETTLE_FRAMES as u64);
+                    s.frame_no.set(s.frame_no.get() + PACE_FRAMES as u64);
                     s.recolours_take().expect("handed on by the names given");
                 }
                 let parts = c.map(|r| vec![Spec { to: [r, 0, 0], ..Spec::default() }]);
@@ -462,7 +483,7 @@ mod tests {
             }
             s.recolours_index(&index());
             let now = s.recolours_take().map(|l| l.iter().map(|r| r.parts[0].to[0]).collect::<Vec<_>>());
-            s.frame_no.set(s.frame_no.get() + SETTLE_FRAMES as u64);
+            s.frame_no.set(s.frame_no.get() + PACE_FRAMES as u64);
             let then = s.recolours_take().map(|l| l.iter().map(|r| r.parts[0].to[0]).collect::<Vec<_>>());
             assert_eq!(s.journal.borrow_mut().take_live(&id).len(), s.textures.borrow().held.len(), "no effect left");
             (now, then)
@@ -479,13 +500,13 @@ mod tests {
         assert_eq!(
             run(&[(short, Some(1)), (long, Some(2))], 1),
             (Some(vec![1]), Some(vec![2])),
-            "the colour shown stays until the new one settles"
+            "the colour shown stays until the new one is handed on"
         );
         assert_eq!(run(&[("A/Two_Alb", Some(1)), ("B/Two_Alb", Some(2))], 9), (None, Some(vec![1, 2])), "two textures");
     }
 
     #[test]
-    fn of_two_names_colours_the_last_settled_shows_while_a_newer_one_settles() {
+    fn of_two_names_colours_the_last_handed_on_shows_while_a_newer_one_waits() {
         let s = Services::for_tests(Arc::new(crate::disk::MemDisk::new()));
         let main = game_sites::MainThread::for_tests();
         let id = ModId::new("a/paint");
@@ -493,11 +514,10 @@ mod tests {
             s.texture_recolour(&main, &id, tex, Some(vec![Spec { to: [r, 0, 0], ..Spec::default() }])).unwrap();
         };
         let settled = || {
-            s.frame_no.set(s.frame_no.get() + SETTLE_FRAMES as u64);
+            s.frame_no.set(s.frame_no.get() + PACE_FRAMES as u64);
             s.recolours_take().unwrap().iter().map(|r| r.parts[0].to[0]).collect::<Vec<_>>()
         };
         ask("X_Alb", 1);
-        settled();
         ask("Tex/X/X_Alb", 2);
         assert_eq!(settled(), [1, 2]);
         ask("X_Alb", 3);
@@ -525,7 +545,7 @@ mod tests {
     }
 
     #[test]
-    fn each_recolour_settles_on_its_own_and_a_clear_goes_at_once() {
+    fn a_colour_that_keeps_changing_shows_as_it_moves_and_a_clear_goes_at_once() {
         let s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
         let main = game_sites::MainThread::for_tests();
         let (a, b) = (ModId::new("a/busy"), ModId::new("b/calm"));
@@ -536,30 +556,30 @@ mod tests {
         let step = |n: u64| s.frame_no.set(s.frame_no.get() + n);
         let shown = |l: Vec<Recolour>| l.into_iter().map(|r| (r.mod_id, r.parts[0].to)).collect::<Vec<_>>();
         ask(&b, "Calm_Alb", Some("#0000ff"));
-        // (a: a new colour every frame, as a dragged picker or a careless mod)
+        // (a: a new colour every frame, as a dragged picker or a cycle)
         let busy = |i: u8| ask(&a, "Busy_Alb", Some(&format!("#{i:02x}0000")));
-        for i in 0..(SETTLE_FRAMES as u8) {
-            busy(i + 1);
+        let mut went = Vec::new();
+        for i in 1..=(PACE_FRAMES as u8 * 3) {
+            busy(i);
             step(1);
+            went.extend(s.recolours_take().map(shown));
         }
-        assert_eq!(
-            shown(s.recolours_take().expect("b's colour settled")),
-            [("b/calm".to_owned(), [0, 0, 255])],
-            "b's colour goes on whatever a does; a's, still moving, not yet"
-        );
+        let now = |red: u8| vec![("b/calm".to_owned(), [0, 0, 255]), ("a/busy".to_owned(), [red, 0, 0])];
+        let pace = PACE_FRAMES as u8;
+        assert_eq!(went, [now(pace), now(pace * 2), now(pace * 3)], "a's newest at its pace, never each frame");
         busy(100);
         step(1);
         ask(&b, "Calm_Alb", None);
         assert_eq!(
             shown(s.recolours_take().expect("a clear goes at once")),
-            [],
-            "b cleared at once, a not settled yet"
+            [("a/busy".to_owned(), [pace * 3, 0, 0])],
+            "b cleared at once, a as last handed on"
         );
         assert!(s.recolours_take().is_none(), "nothing new");
-        step(SETTLE_FRAMES as u64);
-        assert_eq!(shown(s.recolours_take().unwrap()), [("a/busy".to_owned(), [100, 0, 0])], "a's last, once still");
+        step(PACE_FRAMES as u64);
+        assert_eq!(shown(s.recolours_take().unwrap()), [("a/busy".to_owned(), [100, 0, 0])], "a's last");
         ask(&a, "Busy_Alb", Some("#640000"));
-        step(SETTLE_FRAMES as u64);
+        step(PACE_FRAMES as u64);
         assert!(s.recolours_take().is_none(), "the same colour again is no change");
         ask(&b, "Calm_Alb", Some("#00ff00"));
         ask(&b, "Calm_Alb", None);
@@ -567,7 +587,7 @@ mod tests {
     }
 
     #[test]
-    fn a_colour_still_moving_keeps_its_place_until_it_settles() {
+    fn a_colour_that_waits_keeps_its_place_until_it_is_handed_on() {
         let s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
         let main = game_sites::MainThread::for_tests();
         let (a, b) = (ModId::new("a/first"), ModId::new("b/second"));
@@ -579,15 +599,18 @@ mod tests {
         let mods = |l: Vec<Recolour>| l.into_iter().map(|r| r.mod_id).collect::<Vec<_>>();
         ask(&a, "#010000");
         ask(&b, "#000001");
-        step(SETTLE_FRAMES as u64);
+        step(PACE_FRAMES as u64);
         assert_eq!(mods(s.recolours_take().unwrap()), ["a/first", "b/second"]);
-        ask(&a, "#020000");
         step(1);
         ask(&b, "#000002");
-        step(SETTLE_FRAMES as u64 - 1);
-        // (a's new colour settled, b's has not: b still holds its place of the colour shown)
-        let list = s.recolours_take().unwrap();
-        assert_eq!(mods(list), ["b/second", "a/first"], "a asked last of the shown ones, once settled");
+        step(PACE_FRAMES as u64 - 1);
+        assert_eq!(mods(s.recolours_take().unwrap()), ["a/first", "b/second"]);
+        // (a's turn has come, b's has not: b, asked last, still holds its place of the colour shown)
+        ask(&a, "#020000");
+        ask(&b, "#000003");
+        assert_eq!(mods(s.recolours_take().unwrap()), ["b/second", "a/first"], "a last of the shown ones");
+        step(PACE_FRAMES as u64);
+        assert_eq!(mods(s.recolours_take().unwrap()), ["a/first", "b/second"], "then b, asked last");
     }
 
     #[test]

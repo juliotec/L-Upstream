@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use content::assets::ktx2;
 use content::assets::png::{self, Image, encode_rgba};
 use content::textures::recipe::{self, Recipes};
-use content::textures::tint::{self, Spec};
+use content::textures::tint::{Fitted, Spec};
 use content::textures::upscale::{self, Job};
 use content::textures::{
     self as rules, Entry, HASHES_NAME, INDEX_NAME, Index, Known, MAX_DEPTH, MAX_DIRS, MAX_FILE, MAX_IMAGES, MAX_SIDE,
@@ -342,19 +342,85 @@ pub fn target_level(target: usize) -> Option<(usize, &'static str)> {
     RECIPES.get()?.targets.get(target)?.as_ref().map(|s| (s.level, s.owner.as_str()))
 }
 
+/// The most bytes of decoded textures kept for their next colour.
+const ORIGINALS_MAX: usize = 64 << 20;
+
+/// Which decoded texture is kept: the file served, the texture in it, and the data and shape the recolour was worked out
+/// for (a file switched or edited is another).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Original {
+    served: Served,
+    name: String,
+    shape: Shape,
+    matched: (u64, u64),
+}
+
+/// The game's textures recoloured last, decoded, with the fit of their parts, for [`image`]: a colour that keeps changing
+/// reads, decodes and fits its texture once. At most [`ORIGINALS_MAX`] bytes, the longest unused let go first.
+#[derive(Debug, Default)]
+pub struct Originals {
+    kept: Vec<(Original, Image, Fitted)>,
+    /// No recolour is on: none is kept.
+    off: bool,
+}
+
+impl Originals {
+    /// None kept (as at the start).
+    pub const fn new() -> Self {
+        Self { kept: Vec::new(), off: false }
+    }
+
+    /// Whether any recolour is on. With none all are let go, and an image still being made for one taken away keeps
+    /// nothing either.
+    pub fn set_on(&mut self, on: bool) {
+        self.off = !on;
+        if self.off {
+            self.kept = Vec::new();
+        }
+    }
+
+    fn get(&mut self, of: &Original) -> Option<(Image, Fitted)> {
+        let i = self.kept.iter().position(|(o, ..)| o == of)?;
+        let used = self.kept.remove(i);
+        let (_, img, fitted) = used.clone();
+        self.kept.push(used);
+        Some((img, fitted))
+    }
+
+    /// The fit of a picture kept, for its next colour.
+    fn keep_fit(&mut self, of: &Original, fitted: Fitted) {
+        if let Some(kept) = self.kept.iter_mut().find(|(o, ..)| o == of) {
+            kept.2 = fitted;
+        }
+    }
+
+    fn keep(&mut self, of: Original, img: &Image) {
+        if self.off || img.rgba.len() > ORIGINALS_MAX {
+            return;
+        }
+        self.kept.push((of, img.clone(), Fitted::default()));
+        let mut all: usize = self.kept.iter().map(|(_, i, _)| i.rgba.len()).sum();
+        while all > ORIGINALS_MAX {
+            all -= self.kept.remove(0).1.rgba.len();
+        }
+    }
+}
+
 /// Replacement `i`'s image decoded to RGBA8 (a PNG, or a KTX2 by its name; a recolour's made from the game's texture),
-/// no side over `max_side` (0, or past [`MAX_SIDE`]: [`MAX_SIDE`]); why not, as the log says it. `warn` gets what the log
+/// no side over `max_side` (0, or past [`MAX_SIDE`]: [`MAX_SIDE`]); why not, as the log says it. `kept` has the textures
+/// recoloured last, for their next colour. `warn` gets what the log
 /// says of an image that is made all the same (a recolour's part that picks no pixel).
 pub fn image(
     disk: &dyn Disk,
     game: &dyn Game,
     r: &Replacement,
     max_side: u32,
+    kept: &mut Originals,
     warn: &mut Vec<String>,
 ) -> Result<Image, String> {
     let max_side = if max_side == 0 || max_side > MAX_SIDE { MAX_SIDE } else { max_side };
     if let Some(c) = &r.recolour {
-        return recoloured(game, c, (r.size, r.hash), max_side, warn);
+        return recoloured(game, c, (r.size, r.hash), max_side, kept, warn);
     }
     let file = disk.read(&r.image, MAX_FILE).map_err(|_| "it cannot be read, or is over 64 MB".to_owned())?;
     let ktx = r.image.extension().is_some_and(|e| e.eq_ignore_ascii_case("ktx2"));
@@ -373,26 +439,27 @@ fn recoloured(
     c: &Recoloured,
     matched: (u64, u64),
     max_side: u32,
+    kept: &mut Originals,
     warn: &mut Vec<String>,
 ) -> Result<Image, String> {
-    let b = game.read_served(&c.file).ok_or_else(|| format!("{} cannot be read", c.file))?;
-    let t = rules::find(&b, &c.name)
-        .filter(|t| t.kind == rules::Kind::Plain2d)
-        .ok_or_else(|| format!("{} has no plain 2D texture {}", c.file, c.name))?;
-    let data = t.bytes(&b).unwrap_or_default();
-    if (data.len() as u64, rules::full_hash(data)) != matched || t.shape() != c.shape {
-        return Err(format!("{} changed since its recolour was worked out (a mod's file switched or edited)", c.file));
-    }
-    if t.width > max_side || t.height > max_side {
-        return Err(format!("it is {}x{}, over the {max_side} a side the renderer takes", t.width, t.height));
-    }
-    let mut rgba = match game.decode(t.format, t.width, t.height, t.gobs, data) {
-        Decoded::Done(rgba) => rgba,
-        Decoded::NotTaken => return Err(format!("its format ({:x}) is not one the decoder takes", t.format)),
-        Decoded::Bad => return Err("it could not be decoded".to_owned()),
-        Decoded::NoDecoder => return Err("the renderer's texture decoder is not there".to_owned()),
+    let of = game.served(&c.file).map(|served| Original { served, name: c.name.clone(), shape: c.shape, matched });
+    let (Image { width, height, mut rgba }, mut fitted) = match of.as_ref().and_then(|of| kept.get(of)) {
+        Some(kept) => kept,
+        None => {
+            let img = original(game, c, matched, max_side)?;
+            if let Some(of) = &of {
+                kept.keep(of.clone(), &img);
+            }
+            (img, Fitted::default())
+        }
     };
-    let none = tint::apply(&c.parts, &mut rgba);
+    if width > max_side || height > max_side {
+        return Err(over(width, height, max_side));
+    }
+    let none = fitted.apply(&c.parts, &mut rgba);
+    if let Some(of) = &of {
+        kept.keep_fit(of, fitted);
+    }
     if none.len() == c.parts.len() {
         return Err("none of its pixels is the part the recolour picks (its hue, look or lightness)".to_owned());
     }
@@ -402,6 +469,33 @@ fn recoloured(
             i + 1
         )
     }));
+    Ok(Image { width, height, rgba })
+}
+
+/// Why a texture is not recoloured for a renderer that takes `max_side` a side.
+fn over(width: u32, height: u32, max_side: u32) -> String {
+    format!("it is {width}x{height}, over the {max_side} a side the renderer takes")
+}
+
+/// A recolour's texture as the game has it, decoded from the file served now.
+fn original(game: &dyn Game, c: &Recoloured, matched: (u64, u64), max_side: u32) -> Result<Image, String> {
+    let b = game.read_served(&c.file).ok_or_else(|| format!("{} cannot be read", c.file))?;
+    let t = rules::find(&b, &c.name)
+        .filter(|t| t.kind == rules::Kind::Plain2d)
+        .ok_or_else(|| format!("{} has no plain 2D texture {}", c.file, c.name))?;
+    let data = t.bytes(&b).unwrap_or_default();
+    if (data.len() as u64, rules::full_hash(data)) != matched || t.shape() != c.shape {
+        return Err(format!("{} changed since its recolour was worked out (a mod's file switched or edited)", c.file));
+    }
+    if t.width > max_side || t.height > max_side {
+        return Err(over(t.width, t.height, max_side));
+    }
+    let rgba = match game.decode(t.format, t.width, t.height, t.gobs, data) {
+        Decoded::Done(rgba) => rgba,
+        Decoded::NotTaken => return Err(format!("its format ({:x}) is not one the decoder takes", t.format)),
+        Decoded::Bad => return Err("it could not be decoded".to_owned()),
+        Decoded::NoDecoder => return Err("the renderer's texture decoder is not there".to_owned()),
+    };
     Ok(Image { width: t.width, height: t.height, rgba })
 }
 

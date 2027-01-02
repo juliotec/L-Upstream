@@ -1086,6 +1086,7 @@ fn a_material_is_hidden_at_the_actors_update_and_shown_again() {
     s.write(
         "test/t.test.js",
         r#"import actors from "longshot/actors";
+import { state } from "longshot/game";
 const shown = (a) => Object.fromEntries((actors.materials(a) ?? []).map((m) => [m.name, m.visible]));
 export default {
   "hidden, held and shown again": async (game, assert) => {
@@ -1105,7 +1106,25 @@ export default {
     assert.equal(shown(k).Mt_Hair, true, "shown again, as the game had it");
     assert.equal(actors.setMaterialVisible(k, "Mt_Hair", true), false, "not hidden by this mod");
   },
-  "Link's too; outside play, false": async (game, assert) => {
+  "a new hide while paused and in a cutscene": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    const link = actors.list({ type: "Player", limit: 1 })[0].actor;
+    for (const mode of ["paused", "movie"]) {
+      game.setState({ mode });
+      await game.frames(1);
+      assert.equal(state().mode, mode);
+      assert.equal(actors.setMaterialVisible(link, "Mt_Face", false), true, mode);
+      // (made at his own next update: the pause holds the world's Link, so his waits for play)
+      if (mode === "paused") game.setState({ mode: "play" });
+      await game.frames(2);
+      assert.equal(shown(link).Mt_Face, false, mode);
+      assert.equal(actors.setMaterialVisible(link, "Mt_Face", true), true, mode);
+      await game.frames(2);
+      assert.equal(shown(link).Mt_Face, true, mode);
+    }
+  },
+  "Link's too; on the title, false": async (game, assert) => {
     game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
     await game.frames(1);
     const link = actors.list({ type: "Player", limit: 1 })[0]?.actor;
@@ -1121,7 +1140,8 @@ export default {
     );
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "hidden, held and shown again").status, Status::Passed, "{r:#?}");
-    assert_eq!(status_of(&r, "Link's too; outside play, false").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "a new hide while paused and in a cutscene").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "Link's too; on the title, false").status, Status::Passed, "{r:#?}");
 }
 
 /// `actors.direct`: an actor's snapshots name the mod that directs it (`directedBy`) until that mod lets it go, stops, or

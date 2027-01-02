@@ -631,6 +631,7 @@ pub fn reload(packs: Option<Vec<textures::Pack>>, recolours: Option<Vec<textures
                 asked
             };
             let (packs, recolours) = &asked.wanted;
+            ORIGINALS.lock().unwrap_or_else(PoisonError::into_inner).set_on(!recolours.is_empty());
             let t0 = std::time::Instant::now();
             let kept = SCAN.lock().unwrap_or_else(PoisonError::into_inner).take().filter(|_| !asked.scan);
             let (how, scan, replacements, mut lines) = if let Some(mut scan) = kept {
@@ -731,6 +732,9 @@ pub unsafe extern "C" fn game_texture_replacement(i: c_int, out: *mut GameTextur
     1
 }
 
+/// The recoloured textures as the game has them, for their next colour.
+static ORIGINALS: Mutex<textures::Originals> = Mutex::new(textures::Originals::new());
+
 /// The images handed to the renderer, by their pixels' address, until it gives them back.
 static IMAGES: Mutex<Option<HashMap<usize, Vec<u8>>>> = Mutex::new(None);
 
@@ -760,7 +764,8 @@ pub unsafe extern "C" fn game_texture_replacement_image(
             Some(got) => got,
         }
     } else {
-        textures::image(&OsDisk, &HostGame::new(), &r, max_side, &mut warn)
+        let mut kept = ORIGINALS.lock().unwrap_or_else(PoisonError::into_inner);
+        textures::image(&OsDisk, &HostGame::new(), &r, max_side, &mut kept, &mut warn)
     };
     match got {
         Ok(img) => {

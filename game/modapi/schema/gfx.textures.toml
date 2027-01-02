@@ -27,9 +27,9 @@ or `"<file>/<name>"` when several of the game's files have a texture so named): 
 it, each an object of a `colour` and `select`'s fields: each is picked from the texture as the game has it, then they \
 are applied in order, a later one over an earlier where both pick a pixel. `null` takes the mod's recolour of \
 it away (the game's own texture again). Another call for the same texture, by either name, takes the place of the last. Only a colour \
-texture's (its name ends in `_Alb`). What cannot be made (a texture the game has not, a format the decoder does not \
+texture's (its name ends in `_Alb`, or `_Alb.0` and so on). What cannot be made (a texture the game has not, a format the decoder does not \
 take, no pixel picked) is said in the log, and the game's own texture is drawn. An ArgumentError for a colour that \
-is not `#rrggbb`, a name that does not end in `_Alb`, a `select` out of range or given with a list, or a list of no \
+is not `#rrggbb`, a name that does not end in `_Alb` or `_Alb.` and a number, a `select` out of range or given with a list, or a list of no \
 part or more than 8."""
 ts = "recolour(texture: string, colour: string | ({ colour: string } & RecolourSelect)[] | null, select?: RecolourSelect): void"
 params = [

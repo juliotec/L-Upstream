@@ -709,7 +709,7 @@ pub fn frame(main: &MainThread, frame: u64) {
         if let Some(index) = crate::textures::index() {
             rt.services.recolours_index(index);
         }
-        // (the mods' recolours, once they rest: made as the texture packs' replacements are)
+        // (the mods' recolours, at their pace: made as the texture packs' replacements are)
         if let Some(recolours) = rt.services.recolours_take() {
             crate::textures::reload(None, Some(recolours));
         }

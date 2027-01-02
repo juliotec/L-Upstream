@@ -65,7 +65,10 @@ impl Services {
             }
         }
         let Some(a) = self.actor(main, actor) else { return Ok(false) };
-        if self.game_mode() != GameMode::Play || !game_core::materials::set_visible(main, a.address, material, false) {
+        // (with a map loaded: the pause menu shows actors of its own, made while it is up, and a cutscene's update too;
+        //  the hide itself waits for the actor's own update, in any mode)
+        let loaded = !matches!(self.game_mode(), GameMode::Title | GameMode::Loading);
+        if !loaded || !game_core::materials::set_visible(main, a.address, material, false) {
             return Ok(false);
         }
         let what = format!("{} of {} hidden", material, if a.type_name.is_empty() { "an actor" } else { &a.type_name });

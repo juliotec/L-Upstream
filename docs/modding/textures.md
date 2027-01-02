@@ -270,11 +270,13 @@ gfx.textures.recolour("Mt_Weapon_Sword_Kokiri_Alb", null);   // the game's own a
 - **Several parts**: a list in the colour's place, 1 to 8 objects of a `colour` and `select`'s fields. Each part is
   picked from the texture as the game has it, never from what another part made of it, then they are applied in order:
   where two pick the same pixel, the later goes over. A part that picks no pixel is said in the log, the others applied.
-- **Names** are a pack image's ([above](#naming-the-games-textures)), and only of colour textures (`_Alb`). `<name>` and
-  `<file>/<name>` of one texture are one recolour: a call by either takes the place of the last, or clears it.
+- **Names** are a pack image's ([above](#naming-the-games-textures)), and only of colour textures (`_Alb`, or a numbered one
+  of a set, `_Alb.0`). `<name>` and `<file>/<name>` of one texture are one recolour: a call by either takes the place of
+  the last, or clears it.
 - **A pack's image wins**: a texture a pack replaces is not recoloured (the log says so).
-- **A change shows a moment later**: the recolours are handed on once they have been still for a few frames, then the
-  texture is made again off the game's threads. The first recolour of a run reads the texture index, as a pack's start
+- **A change shows a moment later**: a new colour is handed on at most every 2 frames, then the texture is made again
+  off the game's threads. One that keeps changing (a cycle, a dragged slider) shows as it moves, as often as the texture
+  can be made: a larger one less often. A colour a newer one overtakes is skipped. The first recolour of a run reads the texture index, as a pack's start
   does; the first one ever makes it (a minute or more, once). A mod has at most 64 recolours, the mods 256; they last
   until cleared or the mod stops.
 - **Shared textures**: a texture several models use changes on all of them.
