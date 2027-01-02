@@ -241,6 +241,9 @@ impl ScriptHost for Beside<'_> {
     ) -> Option<Value> {
         self.inner.call_kept_long(main, services, id, cb, args, at, budget_ns)
     }
+    fn frame_over(&self, id: &ModId) -> bool {
+        self.inner.frame_over(id)
+    }
     fn callback_live(&self, id: &ModId, cb: CallbackId) -> bool {
         self.inner.callback_live(id, cb)
     }

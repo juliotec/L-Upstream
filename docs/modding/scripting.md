@@ -1657,7 +1657,7 @@ or not ([hot reload](dev.md)); a script mod's switch in the Mods tab applies at 
 | Long searches and sorts | Built-ins whose own loops grow with the square of their input are done in steps the interrupt sees past a size, with the same answers: a string's `indexOf`, `lastIndexOf`, `includes`, `split`, `replace` and `replaceAll` once the string's length times the needle's passes 2^24, an array's `indexOf`, `lastIndexOf` and `includes` of a string longer than 4,096, an array's default `sort` and `toSorted` (the spec's comparison, as a function), and a typed array's default sort past 65,536 elements. They are slower there than the engine's own, and interrupted at 50 ms like your code |
 | Promise jobs | Run after the callback that queued them, within its 50 ms; what is left when the time is up stays queued for the mod's next callback, and the call counts as a fault |
 | 2 ms of one mod's script in a frame | Warned about in the log, at most every 10 seconds |
-| 50 ms of one mod's script in a frame | A fault: the callback that crosses it is interrupted there, and the mod's callbacks after it wait for the next frame. Sustained per-frame overruns past 5 ms/frame (drained by wall time between bursts) log a slowdown warning once per mod instance |
+| 50 ms of one mod's script in a frame | A fault: the callback that crosses it is interrupted there, and the mod's listeners after it in that frame are not called. `frame` and `update` come again at the next frame; an event told once (`items.checked`, `items.granted`, `storage.save.loaded`) is not told again. Sustained per-frame overruns past 5 ms/frame (drained by wall time between bursts) log a slowdown warning once per mod instance |
 | 4 ms of every mod's script together in a frame | Warned about in the log |
 | 3 faults in a minute | The mod is stopped for the session: its subscriptions end, its interpreter is freed, and the log and the Mods tab say why. A built-in mod (`system/`) starts again by itself 5 s later, rate-limited by a 60 s cooldown between automatic attempts |
 | One call 500 ms past its budget | The mod is stopped at once, as for 3 faults: a built-in or API call that held the game that long, where nothing could interrupt it |
@@ -1683,6 +1683,18 @@ are pages read back from the disk while it ran: a PC that is swapping. The garba
 after your callbacks, when your heap grew by half since the last run; its time is in your frame's warning, never a
 fault.
 One faulting callback does not stop the others, and does not stop the mod until the third in a minute.
+
+### Timers that waited
+
+When your mod's 50 ms are spent, its remaining due timers
+(`after`, `every`, `game.after`) are called in the next frame with time left for your mod, in the order they were made,
+an `every` once, however late. That may be more than one frame later. A timer whose callback began and was cut has had
+its call: `after` is over and `every` ends. Other mods' due timers are still called in that same frame. A timer that
+waited can come after a save was loaded, or outside play (a `game.after` counts game time only until it is due).
+So before a timer gives an item or writes to the save, check that it is still the playthrough it began in: keep the
+`playthroughId` of the last `storage.save.loaded` your mod heard, note it when you set the timer and compare it when the
+timer calls (`loaded` comes before the timers of its frame). A `loaded` that itself falls in a spent frame is missed, so
+this check is only as sure as your mod is quick.
 
 ## When the player turns your mod off
 

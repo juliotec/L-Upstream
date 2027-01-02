@@ -764,6 +764,10 @@ impl ScriptHost for QuickJsHost {
         self.lend(main, services, || bind::callback_call_long(&m, cb.0, args, at, budget_ns))
     }
 
+    fn frame_over(&self, id: &ModId) -> bool {
+        self.find(id).is_some_and(|m| !m.stopped.get() && m.frame_over())
+    }
+
     fn callback_live(&self, id: &ModId, cb: CallbackId) -> bool {
         self.find(id).is_some_and(|m| bind::callback_live(m, cb.0))
     }

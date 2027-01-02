@@ -610,6 +610,13 @@ impl ModState {
         self.frame_ns.get() + running.max(0)
     }
 
+    /// Whether the mod's frame budget is spent, so that no callback of its is run until the next frame. Never inside a
+    /// call of the mod's, nor for a worker (its pool thread has budgets of its own) or a call whose time is not the
+    /// frame's.
+    pub fn frame_over(&self) -> bool {
+        self.frame_ns.get() >= MOD_FRAME_FAULT_NS && self.depth.get() == 0 && !self.is_worker() && !self.uncounted.get()
+    }
+
     /// `f.call(this, ...args)` of the mod's under `budget_ns`, then the jobs it queued. A throw, an interrupt, an
     /// allocation refused, a promise rejected with nothing to handle it, or a run past the budget is a fault, counted
     /// (at most one a call); with `keep_throw`, the function's own throw is handed back instead

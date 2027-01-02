@@ -189,6 +189,14 @@ pub trait ScriptHost {
         self.call_kept(main, services, id, cb, args, at)
     }
 
+    /// Whether the running mod's time of this frame is spent, so that a callback of its is not called until a
+    /// later frame ([`Self::call_kept`] would answer `None`, as for one that was called and failed). What can wait asks this
+    /// first, and waits. The mod is not faulted by the question.
+    fn frame_over(&self, id: &ModId) -> bool {
+        let _ = id;
+        false
+    }
+
     /// Whether a mod's callback is still kept (its subscription not ended).
     fn callback_live(&self, id: &ModId, cb: CallbackId) -> bool {
         let _ = (id, cb);

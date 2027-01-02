@@ -4,7 +4,10 @@
 //!
 //! At the acquire phase after `frame` and `storage.save.loaded` and before `update`, each timer that is due is called,
 //! mods in load order and each mod's in the order they were made. A timer made during that round waits for the next
-//! frame; a late `every` does not make up for the calls it missed.
+//! frame; a late `every` does not make up for the calls it missed. In a frame whose budget the mod has spent
+//! (`ScriptHost::frame_over`) its remaining due timers are not called: they stay due, untouched, for the next frame
+//! with time left for that mod. Another mod's are called in the same frame. A callback that began and was cut has had
+//! its call.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -135,6 +138,10 @@ impl Services {
                 if !scripts.callback_live(&id, t.cb) {
                     self.timer_mark(&id, i, |t| t.done = true);
                     continue;
+                }
+                // (not called is not failed: this one and the ones after it wait, and keep their order)
+                if scripts.frame_over(&id) {
+                    break;
                 }
                 if t.period > 0.0 {
                     // (the next one from its due time, or from now when it is a whole period late)

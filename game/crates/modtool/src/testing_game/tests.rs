@@ -14438,3 +14438,139 @@ if (has("rules.songResponse.add")) {
     let r = run_dir(&s, None);
     assert_eq!(r.counts(), (2, 0, 0), "{r:#?}");
 }
+
+/// Timers due in a frame whose 50 ms the mod's `frame` listener spent: each is called in the next frame, in the order
+/// they were made, an `every` once and then as before; the waiting is no fault.
+#[test]
+fn a_timer_due_in_a_spent_frame_is_called_in_the_next() {
+    let s = a_mod(
+        "lost-timers",
+        r#"import { after as inGame, frame, update } from "longshot/game";
+import { after, every } from "longshot/time";
+import log from "longshot/log";
+let n = 0;
+frame.on(() => { log.info(`frame ${++n}`); if (n === 2) for (;;) {} });
+update.on(() => {
+  if (n !== 1) return;
+  after(0, () => log.info("after"));
+  every(0.001, () => log.info("every"));
+  inGame(0, () => log.info("in game"));
+});"#,
+        r#"export default {
+  "called late, once": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(1);
+    await assert.rejects(game.frames(1), /interrupted|over 50 ms of CPU/);
+    const said = () => game.logs.map((l) => l.text);
+    assert.deepEqual(said(), ["frame 1", "frame 2"], "the frame spent");
+    await game.frames(2);
+    assert.deepEqual(said().slice(2), ["frame 3", "after", "every", "in game", "frame 4", "every"]);
+    assert.equal(game.faults.length, 1, JSON.stringify(game.faults));
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "called late, once").status, Status::Passed, "{r:#?}");
+}
+
+/// A timer that is called and cut by the frame's budget is over, as before; the ones after it wait. One cancelled
+/// meanwhile is not called, one made meanwhile comes after those that waited, and a mod turned off takes its own along.
+#[test]
+fn a_timer_cut_is_over_and_the_ones_after_it_wait() {
+    let s = a_mod(
+        "lost-timers-between",
+        r#"import { frame, update } from "longshot/game";
+import { after, every } from "longshot/time";
+import log from "longshot/log";
+let n = 0, cancelled;
+frame.on(() => {
+  n++;
+  if (n !== 3) return;
+  cancelled.off();
+  after(0, () => log.info("made since"));
+});
+update.on(() => {
+  if (n !== 1) return;
+  after(0, () => { log.info("cut"); for (;;) {} });
+  every(0.001, () => log.info("every"));
+  cancelled = after(0, () => log.info("cancelled"));
+  after(0, () => log.info("waited"));
+});"#,
+        r#"export default {
+  "the rest waits": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(1);
+    await assert.rejects(game.frames(1), /interrupted|over 50 ms of CPU/);
+    const said = () => game.logs.map((l) => l.text);
+    assert.deepEqual(said(), ["cut"]);
+    await game.frames(2);
+    assert.deepEqual(said().slice(1), ["every", "waited", "made since", "every"]);
+    assert.equal(game.faults.length, 1, JSON.stringify(game.faults));
+  },
+  "turned off": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(1);
+    await assert.rejects(game.frames(1), /interrupted|over 50 ms of CPU/);
+    await game.turnOff();
+    await game.frames(2);
+    assert.deepEqual(game.logs.map((l) => l.text), ["cut"]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    for name in ["the rest waits", "turned off"] {
+        assert_eq!(status_of(&r, name).status, Status::Passed, "{name}: {r:#?}");
+    }
+}
+
+/// Only the mod that spent its time waits: the timers of a mod before it and of one after it in the load order, due in
+/// that same frame, are called in it.
+#[test]
+fn a_spent_mods_waiting_timers_hold_up_no_other_mods() {
+    let s = Scratch::new("lost-timers-others");
+    for (dir, id, spends) in [("a", "local/a", false), ("t", "local/m", true), ("z", "local/z", false)] {
+        s.write(
+            &format!("{dir}/mod.toml"),
+            crate::testing::toml_of(&format!(
+                r#"{{ "id": "{id}", "name": "Timers", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read"] }}"#
+            )),
+        );
+        s.write(
+            &format!("{dir}/src/main.js"),
+            format!(
+                r#"import {{ frame, update }} from "longshot/game";
+import {{ after, every }} from "longshot/time";
+import log from "longshot/log";
+let n = 0;
+frame.on(() => {{ if (++n === 2 && {spends}) for (;;) {{}} }});
+update.on(() => {{
+  if (n !== 1) return;
+  after(0, () => log.info(`after ${{n}}`));
+  every(0.001, () => log.info(`every ${{n}}`));
+}});"#
+            ),
+        );
+    }
+    s.write(
+        "t/test/t.test.js",
+        r#"export default {
+  "the others on time": async (game, assert) => {
+    const others = [game.addMod("../a"), game.addMod("../z")];
+    const said = (g) => g.logs.map((l) => l.text);
+    game.enterMap("test-field");
+    await game.frames(1);
+    await assert.rejects(game.frames(1), /interrupted|over 50 ms of CPU/);
+    assert.deepEqual(said(game), [], "its own wait");
+    for (const o of others) assert.deepEqual(said(o), ["after 2", "every 2"], o.id);
+    await game.frames(1);
+    assert.deepEqual(said(game), ["after 3", "every 3"]);
+    for (const o of others) {
+      assert.deepEqual(said(o), ["after 2", "every 2", "every 3"], o.id);
+      assert.deepEqual(o.faults, [], o.id);
+    }
+  },
+};"#,
+    );
+    passes(&s, "t");
+}
