@@ -230,6 +230,28 @@ fn a_pending_answer_comes_through_together_answer_and_a_spent_caller_waits() {
 }
 
 #[test]
+fn a_loads_answer_waits_for_a_spent_caller_too() {
+    let main = MainThread::for_tests();
+    let mut s = two_mods(&main);
+    let me = ModId::new("app/main");
+    let mut host = Host::new();
+    {
+        let mut cx = CallCx::on_main(&main, &me, &mut host);
+        s.together_load(&mut cx, "app/lib").unwrap();
+        s.together_load(&mut cx, "system/x").unwrap();
+    }
+    let mut engine = Engine::default();
+    engine.spent.push("app/main".into());
+    s.together_step(&main, &mut engine);
+    assert!(engine.settled.is_empty());
+    engine.spent.clear();
+    s.together_step(&main, &mut engine);
+    s.together_step(&main, &mut engine);
+    let told: Vec<u64> = engine.settled.iter().map(|(_, promise, _)| *promise).collect();
+    assert_eq!(told, host.made, "each once, in order");
+}
+
+#[test]
 fn a_callee_that_stops_answers_not_running() {
     let main = MainThread::for_tests();
     let mut s = two_mods(&main);

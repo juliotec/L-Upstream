@@ -468,6 +468,8 @@ pub struct Event {
     pub feature: Option<String>,
     /// Whether it fires for one mod at a time (`scope = "mod"`).
     pub to_mod: bool,
+    /// Whether a listener the mod's spent frame kept from it is told at the next frame (`waits = true`).
+    pub waits: bool,
     /// The handle type it is an event of.
     pub handle: Option<String>,
     /// The options record `on()` takes as a filter.

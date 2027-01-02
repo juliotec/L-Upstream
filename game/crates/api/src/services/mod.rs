@@ -682,6 +682,41 @@ impl Services {
             .collect()
     }
 
+    /// An event that waited for a mod's next frame (`EventSpec::waits`), as it is told now: `save` was the save data's
+    /// number when it was fired ([`Storage::save_serial`]; the data only moves in [`Self::save_frame`], before any event
+    /// of a frame, so it is the number of the data the event was told of). Another playthrough's data loaded since:
+    /// `items.granted` is told as one of an older playthrough, the watcher's new baseline as it is, and a check or a
+    /// song to no one, as it would read as the new playthrough's. A load is told by what it says itself: only while its
+    /// playthrough is the data's and no newer `loaded` follows, so a mod never takes the slot of one for the data of
+    /// another.
+    #[must_use]
+    pub fn late_event(&self, path: &str, mut payload: Value, save: u32) -> Option<Value> {
+        let storage = self.storage.borrow();
+        let same = storage.save_serial() == save;
+        if path == "storage.save.loaded" {
+            let id = Value::String(storage.playthrough_id().to_string());
+            let now = same && !storage.loaded_waits() && payload.field("playthroughId") == Some(&id);
+            return now.then_some(payload);
+        }
+        if same {
+            return Some(payload);
+        }
+        match path {
+            "items.checksReset" => Some(payload),
+            "items.granted" => {
+                if let Value::Record(fields) = &mut payload {
+                    for (name, v) in fields {
+                        if name == "currentSave" {
+                            *v = Value::Bool(false);
+                        }
+                    }
+                }
+                Some(payload)
+            }
+            _ => None,
+        }
+    }
+
     /// `settings.changed`, `settings.pressed` and `settings.readChanged` (orders 12, 49 and 13, each change's together, in
     /// the player's order) then
     /// `permissions.changed` (order 14), after `update`.
@@ -1073,6 +1108,82 @@ mod tests {
     use crate::disk::MemDisk;
     use crate::manifest::{Reader, parse};
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn an_event_that_waited_past_a_load_is_not_told_as_the_new_playthroughs() {
+        let s = Services::for_tests(Arc::new(MemDisk::new()));
+        let now = s.storage.borrow().save_serial();
+        // (with a field the function does not know: what it does not change goes along)
+        let of = |current: bool| {
+            Value::Record(vec![
+                ("item".into(), Value::String("Item_Bomb".into())),
+                ("currentSave".into(), Value::Bool(current)),
+                ("pendingPlaythroughId".into(), Value::String("7".into())),
+                ("another".into(), Value::String("00a1b2c3d4e5f607".into())),
+            ])
+        };
+        let payload = of(true);
+        let late = |path: &str, save: u32| s.late_event(path, payload.clone(), save);
+        let waits: Vec<&str> = crate::bindings::EVENTS
+            .iter()
+            .filter(|e| e.waits && e.path != "storage.save.loaded")
+            .map(|e| e.path)
+            .collect();
+        for path in &waits {
+            assert_eq!(late(path, now), Some(payload.clone()), "{path}: the same save data");
+        }
+        let before = now.wrapping_sub(1);
+        let told: Vec<&str> = waits.iter().copied().filter(|p| late(p, before).is_some()).collect();
+        assert_eq!(told, ["items.granted", "items.checksReset"]);
+        assert_eq!(late("items.granted", before), Some(of(false)), "an older playthrough's, nothing else changed");
+        assert_eq!(late("items.checksReset", before), Some(payload.clone()));
+    }
+
+    /// Two slots read before one frame (their notes drained together): one `loaded`, the last slot's, as it is told in
+    /// place; kept from a mod, it is told as that slot's while no other load came. One kept and overtaken is dropped,
+    /// told or not yet told the newer one, so no slot's `loaded` reaches a mod over another slot's data.
+    #[test]
+    fn a_kept_load_is_told_only_over_its_own_data() {
+        use crate::storage::Note;
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(Arc::new(MemDisk::new()));
+        s.storage.get_mut().watch(&main);
+        let notes = s.storage.get_mut().notes();
+        s.save_frame(&main, 0, Some(false));
+        let _ = s.loaded_events(&main);
+        let number = |s: &Services| s.storage.borrow().save_serial();
+
+        // (an item told in the frame before: of the data the two loads replaced)
+        let old = number(&s);
+        let item = Value::Record(vec![("currentSave".into(), Value::Bool(true))]);
+        notes.note(Note::Read(4));
+        notes.note(Note::Read(6));
+        s.save_frame(&main, 1, Some(false));
+        let told = s.loaded_events(&main);
+        assert_eq!(told.len(), 1, "one drain, one loaded: slot 4's is never told");
+        let six = told[0].payload.clone();
+        assert_eq!(six.field("slot"), Some(&Value::Int(6)));
+        assert_eq!(s.storage.get_mut().slot(&main), Some(6), "the data is the slot's it names");
+        let kept = number(&s);
+        s.save_frame(&main, 2, Some(false));
+        assert_eq!(s.late_event("storage.save.loaded", six.clone(), kept), Some(six.clone()), "no further load");
+        let item = s.late_event("items.granted", item, old).expect("told");
+        assert_eq!(item.field("currentSave"), Some(&Value::Bool(false)));
+        assert_eq!(s.late_event("items.checked", Value::Null, old), None);
+
+        // (slot 4 read while slot 6's waits: dropped before slot 4's is told, and after)
+        notes.note(Note::Read(4));
+        s.save_frame(&main, 3, Some(false));
+        assert_eq!(s.late_event("storage.save.loaded", six.clone(), kept), None);
+        assert_eq!(
+            s.late_event("storage.save.loaded", six.clone(), number(&s)),
+            None,
+            "whatever number it was kept with"
+        );
+        assert_eq!(s.loaded_events(&main)[0].payload.field("slot"), Some(&Value::Int(4)));
+        assert_eq!(s.late_event("storage.save.loaded", six, kept), None);
+    }
 
     #[test]
     fn a_live_effect_ends_once_given_back_or_undone() {

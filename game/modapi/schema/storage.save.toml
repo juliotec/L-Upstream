@@ -22,7 +22,8 @@ permission = "storage"
 phase = "acquire"
 order = 1
 payload = "SaveLoaded"
-doc = """The working data was replaced after a load or reload, a new game, or a return to the title screen. The event fires after `frame` and before `update`, so a listener can migrate or read the current data before `update` runs. Saving preserves the working data, so the event only reports loads and playthrough changes."""
+waits = true
+doc = """The working data was replaced after a load or reload, a new game, or a return to the title screen. The event fires after `frame` and before `update`, so a listener can migrate or read the current data before `update` runs. A mod whose frame's time is spent is told later: at the start of its next frame with time left, before `frame`. Saving preserves the working data, so the event only reports loads and playthrough changes."""
 
 [[event]]
 name = "flagChanged"

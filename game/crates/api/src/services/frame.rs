@@ -60,6 +60,9 @@ impl Services {
         // (the save's moments: the stores and the journal follow them)
         let on_title = self.game.state.at_title();
         game_sites::cost_step!("services.save_frame", self.save_frame(main, host_sys::time::now_ns(), on_title));
+        // (what the last frame had no time to tell a mod: before the answers settled, as a grant's Promise comes after
+        // its `granted`, and before anything of this frame)
+        game_sites::cost_step!("services.fire_late", scripts.fire_late(main, self));
         // (the answers settled since the last frame handed to their scripts)
         game_sites::cost_step!("services.settle", scripts.settle(main, self));
         // (each mod's UI events of the last frame to its onEvents, before the frame event)

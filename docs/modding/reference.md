@@ -504,7 +504,7 @@ An [event](#event). The game was paused, or runs again: its own pause (the pause
 songPlayed.on(listener: (e: SongPlayed) => void, filter?: SongFilter) -> Subscription
 ```
 
-A [filtered event](#filteredevent): the listener gets only the payloads equal to each field of its [SongFilter](#songfilter-record). The ocarina recognised a song: which one, and whether it was heard (sung or played on an instrument, through the game's own microphone option) or played on the note buttons. Told at the first frame after the game recognised it, once for each try at the ocarina, whatever the song then does (a warp the player turns down, a song nothing answers here). By then the game has gone on with the song: an event flow that must branch on how it was played reads a flag bound to it instead (`content.flag`'s `bind`, docs/modding/game-events.md#songs). A filter keeps a listener to one song, one way of playing, or both: `songPlayed.on(fn, { song: "sunsSong", source: "microphone" })`.
+A [filtered event](#filteredevent), kept for the next frame with time left when the [mod's time is spent](scripting.md#a-frame-whose-50-ms-are-spent): the listener gets only the payloads equal to each field of its [SongFilter](#songfilter-record). The ocarina recognised a song: which one, and whether it was heard (sung or played on an instrument, through the game's own microphone option) or played on the note buttons. Told at the first frame after the game recognised it, once for each try at the ocarina, whatever the song then does (a warp the player turns down, a song nothing answers here). A mod whose frame's time is spent is told later: at the start of its next frame with time left, before `frame`. By then the game has gone on with the song: an event flow that must branch on how it was played reads a flag bound to it instead (`content.flag`'s `bind`, docs/modding/game-events.md#songs). A filter keeps a listener to one song, one way of playing, or both: `songPlayed.on(fn, { song: "sunsSong", source: "microphone" })`.
 
 | | |
 |---|---|
@@ -1763,7 +1763,7 @@ The current playthrough's slot, which the game loaded or last saved to. Null on 
 save.loaded.on(listener: (e: SaveLoaded) => void, options?: SubscribeOptions) -> Subscription
 ```
 
-An [event](#event). The working data was replaced after a load or reload, a new game, or a return to the title screen. The event fires after `frame` and before `update`, so a listener can migrate or read the current data before `update` runs. Saving preserves the working data, so the event only reports loads and playthrough changes.
+An [event](#event), kept for the next frame with time left when the [mod's time is spent](scripting.md#a-frame-whose-50-ms-are-spent). The working data was replaced after a load or reload, a new game, or a return to the title screen. The event fires after `frame` and before `update`, so a listener can migrate or read the current data before `update` runs. A mod whose frame's time is spent is told later: at the start of its next frame with time left, before `frame`. Saving preserves the working data, so the event only reports loads and playthrough changes.
 
 | | |
 |---|---|
@@ -2337,7 +2337,7 @@ Whether the triggers this mod's registered usable item reserves (ZL and ZR, or Z
 checked.on(listener: (e: ItemCheckedEvent) => void, options?: SubscribeOptions) -> Subscription
 ```
 
-An [event](#event). A place was checked: a chest opened, a piece of heart or a heart container taken, anything whose done state the save keeps by its placement. Seen at the frame's serial point after it happened, once for each place, and not for the places a loaded save already had done.
+An [event](#event), kept for the next frame with time left when the [mod's time is spent](scripting.md#a-frame-whose-50-ms-are-spent). A place was checked: a chest opened, a piece of heart or a heart container taken, anything whose done state the save keeps by its placement. Seen at the frame's serial point after it happened, once for each place, and not for the places a loaded save already had done. A mod whose frame's time is spent is told later: at the start of its next frame with time left, before `frame`.
 
 | | |
 |---|---|
@@ -2354,7 +2354,7 @@ An [event](#event). A place was checked: a chest opened, a piece of heart or a h
 granted.on(listener: (e: ItemGrantedEvent) => void, options?: SubscribeOptions) -> Subscription
 ```
 
-An [event](#event). An item reached Link's inventory, whatever gave it: a chest, a drop, a shop, a gift, an event, or a mod's `items.grant`. The game adds it on its own threads; the event is delivered at the next serial point, in the order the items were added. A rupee picked up or from a chest is told too; hearts are not (`player.state()` has both).
+An [event](#event), kept for the next frame with time left when the [mod's time is spent](scripting.md#a-frame-whose-50-ms-are-spent). An item reached Link's inventory, whatever gave it: a chest, a drop, a shop, a gift, an event, or a mod's `items.grant`. The game adds it on its own threads; the event is delivered at the next serial point, in the order the items were added. A rupee picked up or from a chest is told too; hearts are not (`player.state()` has both). A mod whose frame's time is spent is told later: at the start of its next frame with time left, before `frame`.
 
 | | |
 |---|---|
@@ -2405,7 +2405,7 @@ An [event](#event). What Link wears changed: his sword, shield or tunic equipped
 checksReset.on(listener: (e: ItemChecksReset) => void, options?: SubscribeOptions) -> Subscription
 ```
 
-An [event](#event). The watch took a new baseline for placement flags, such as after a save load, a bulk change, or the watch turned on again (a check made while it was off is not told). Individual placement checks are skipped in that poll. A tracker can refresh its saved placement flags here.
+An [event](#event), kept for the next frame with time left when the [mod's time is spent](scripting.md#a-frame-whose-50-ms-are-spent). The watch took a new baseline for placement flags, such as after a save load, a bulk change, or the watch turned on again (a check made while it was off is not told). Individual placement checks are skipped in that poll. A tracker can refresh its saved placement flags here. A mod whose frame's time is spent is told later: at the start of its next frame with time left, before `frame`.
 
 | | |
 |---|---|

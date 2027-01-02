@@ -14603,3 +14603,500 @@ update.on(() => {{
     );
     passes(&s, "t");
 }
+
+/// A frame's 50 ms spent by a mod's `update`: the check and the two items the game tells later in that frame reach its
+/// listeners at the next frame, once each and in their order, before anything of that frame.
+#[test]
+fn a_check_and_its_items_told_in_a_spent_frame_are_heard_at_the_next() {
+    let s = a_mod_granted(
+        "late-events",
+        r#"["state.read", "items.read"]"#,
+        r#"export default {
+  "heard at the next frame": async (game, assert) => {
+    const said = () => game.logs.map((l) => l.text);
+    game.enterMap("test-field");
+    await game.frames(1);
+    game.checkPlace("00000000000b0001").takeItem("Item_Bomb", 5).takeItem("Item_DekuNut", 10, "bought");
+    await assert.rejects(game.frames(1), /interrupted|over 50 ms of CPU/);
+    assert.deepEqual(said(), ["frame 1", "frame 2"], "the frame spent: no listener after update runs");
+    await game.frames(2);
+    assert.deepEqual(said().slice(2), [
+      "checked 00000000000b0001", "granted 5 Item_Bomb pickedUp", "granted 10 Item_DekuNut bought", "frame 3", "frame 4",
+    ]);
+    assert.equal(game.faults.length, 1, JSON.stringify(game.faults));
+  },
+};"#,
+    );
+    s.write(
+        "src/main.js",
+        r#"import { frame, update } from "longshot/game";
+import { checked, granted } from "longshot/items";
+import log from "longshot/log";
+let n = 0;
+frame.on(() => log.info(`frame ${++n}`));
+update.on(() => { if (n === 2) for (;;) {} });
+checked.on((e) => log.info(`checked ${e.id}`));
+granted.on((e) => log.info(`granted ${e.count} ${e.item} ${e.reason}`));"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "heard at the next frame").status, Status::Passed, "{r:#?}");
+}
+
+/// What a spent frame keeps and what it does not, in one frame: a check, an item, an event's start and a flow's step told
+/// after the mod's `update` spent it. The mod after it in the load order hears all four in that frame. The spent one hears
+/// the check and the item before its next `frame`, never the start or the step, and a step of the next frame once.
+#[test]
+fn a_spent_frame_keeps_the_check_and_the_item_and_not_the_flows() {
+    let s = Scratch::new("late-events-control");
+    for (dir, id, spends) in [("t", "local/m", true), ("z", "local/z", false)] {
+        s.write(
+            &format!("{dir}/mod.toml"),
+            crate::testing::toml_of(&format!(
+                r#"{{ "id": "{id}", "name": "Late", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "multiplayer": "all", "entry": "src/main.js", "permissions": ["state.read", "items.read"] }}"#
+            )),
+        );
+        s.write(
+            &format!("{dir}/src/main.js"),
+            format!(
+                r#"import {{ eventStarted, flowStep, frame, update }} from "longshot/game";
+import {{ checked, granted }} from "longshot/items";
+import log from "longshot/log";
+let n = 0;
+frame.on(() => log.info(`frame ${{++n}}`));
+update.on(() => {{ if (n === 2 && {spends}) for (;;) {{}} }});
+checked.on((e) => log.info(`checked ${{e.id}}`));
+granted.on((e) => log.info(`granted ${{e.count}} ${{e.item}}`));
+eventStarted.on((e) => log.info(`started ${{e.flow}}`));
+flowStep.on((e) => log.info(`step ${{e.event}}`));"#
+            ),
+        );
+    }
+    s.write(
+        "t/test/t.test.js",
+        r#"export default {
+  "kept and not kept": async (game, assert) => {
+    const other = game.addMod("../z");
+    const said = (g) => g.logs.map((l) => l.text);
+    const step = (event) => game.flowStep({ flow: "Test_Flow", event, actor: "Npc", name: "EventWait" });
+    game.enterMap("test-field");
+    await game.frames(1);
+    game.checkPlace("00000000000b0001").takeItem("Item_Bomb", 5).startEvent("Test_Flow");
+    step("Event0");
+    await assert.rejects(game.frames(1), /interrupted|over 50 ms of CPU/);
+    const told = ["checked 00000000000b0001", "granted 5 Item_Bomb"];
+    assert.deepEqual(said(other), ["frame 1", "frame 2", ...told, "started Test_Flow", "step Event0"], "the other mod");
+    assert.deepEqual(said(game), ["frame 1", "frame 2"], "the frame spent");
+    step("Event1");
+    await game.frames(2);
+    assert.deepEqual(said(game).slice(2), [...told, "frame 3", "step Event1", "frame 4"]);
+    assert.deepEqual(said(other).slice(6), ["frame 3", "step Event1", "frame 4"]);
+    assert.equal(game.faults.length, 1, JSON.stringify(game.faults));
+    assert.deepEqual(other.faults, []);
+  },
+};"#,
+    );
+    passes(&s, "t");
+}
+
+/// What is kept for the next frame when something comes between: a save loaded (the item is an older playthrough's, the
+/// check is no longer told), the permission taken back, the mod turned off and on.
+#[test]
+fn what_a_spent_frame_kept_follows_a_load_a_permission_and_a_stop() {
+    let s = a_mod_granted(
+        "late-events-between",
+        r#"["state.read", "items.read", "storage"]"#,
+        r#"const told = (game, from) => game.logs.map((l) => l.text).slice(from);
+// (a playthrough loaded, then a frame spent in which a place is checked and an item taken)
+async function spent(game, assert) {
+  game.enterMap("test-field");
+  game.saveGame(0);
+  game.loadSlot(0);
+  await game.frames(5);
+  game.checkPlace("00000000000b0001").takeItem("Item_Bomb", 5);
+  await assert.rejects(game.frames(1), /interrupted|over 50 ms of CPU/);
+  return game.logs.length;
+}
+export default {
+  "nothing between": async (game, assert) => {
+    const n = await spent(game, assert);
+    await game.frames(2);
+    assert.deepEqual(told(game, n), ["checked", "granted true null"]);
+  },
+  "a save loaded": async (game, assert) => {
+    const n = await spent(game, assert);
+    game.loadSlot(0);
+    await game.frames(2);
+    assert.deepEqual(told(game, n), ["granted false null", "loaded"]);
+  },
+  "the permission taken back": async (game, assert) => {
+    const n = await spent(game, assert);
+    game.revoke("items.read");
+    await game.frames(2);
+    assert.deepEqual(told(game, n), []);
+  },
+  "turned off and on": async (game, assert) => {
+    const n = await spent(game, assert);
+    await game.turnOff();
+    await game.turnOn();
+    await game.frames(2);
+    assert.deepEqual(told(game, n), []);
+  },
+};"#,
+    );
+    s.write(
+        "src/main.js",
+        r#"import { update } from "longshot/game";
+import { checked, granted } from "longshot/items";
+import { save } from "longshot/storage";
+import log from "longshot/log";
+let n = 0;
+update.on(() => { if (++n === 6) for (;;) {} });
+save.loaded.on(() => log.info("loaded"));
+checked.on(() => log.info("checked"));
+granted.on((e) => log.info(`granted ${e.currentSave} ${e.pendingPlaythroughId}`));"#,
+    );
+    let r = run_dir(&s, None);
+    for name in ["nothing between", "a save loaded", "the permission taken back", "turned off and on"] {
+        assert_eq!(status_of(&r, name).status, Status::Passed, "{name}: {r:#?}");
+    }
+}
+
+/// A kept event's listener spends the next frame too: the grant's answer, due in that frame, waits with it, so
+/// `granted` still comes before the answer and the answer is not lost.
+#[test]
+fn a_grants_answer_waits_for_its_late_granted() {
+    let s = a_mod_granted(
+        "late-answer",
+        r#"["state.read", "items.read", "items.grant"]"#,
+        r#"export default {
+  "both told, in order": async (game, assert) => {
+    const g = game.fresh({ strict: false });
+    g.enterMap("test-field");
+    await g.frames(60);
+    assert.deepEqual(g.logs.map((l) => l.text), ["spent", "granted", "answer given"], JSON.stringify(g.faults));
+    assert.equal(g.faults.length, 2);
+    g.stop();
+  },
+};"#,
+    );
+    s.write(
+        "src/main.js",
+        r#"import { update } from "longshot/game";
+import { grant, granted, held } from "longshot/items";
+import log from "longshot/log";
+let asked = false, spent = false;
+update.on(() => {
+  if (!asked) {
+    asked = true;
+    grant("Item_Bomb").then((r) => log.info(`answer ${r}`));
+  } else if (!spent && held("Item_Bomb") > 0) {
+    // (given last frame: granted is told after update in this one)
+    spent = true;
+    log.info("spent");
+    for (;;) {}
+  }
+});
+granted.on(() => { log.info("granted"); for (;;) {} });"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "both told, in order").status, Status::Passed, "{r:#?}");
+}
+
+/// What answers a mod after its `update`: a `load`, a WebSocket that opened and a fetch that failed. Due in a frame the
+/// mod spent (its `update` in the first test, a kept event's listener in the second), each is told once at the same place
+/// of its next frame, in order, as an export's answer is.
+#[test]
+fn a_load_a_socket_and_a_fetch_answered_in_a_spent_frame_are_heard_at_the_next() {
+    let s = Scratch::new("late-now");
+    s.write(
+        "t/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js", "multiplayer": "all",
+  "entry": "src/main.js", "permissions": ["state.read", "items.read"], "dependencies": ["local/lib"],
+  "net": ["wss://echo.example.org", "https://api.example.org"] }"#,
+        ),
+    );
+    s.write(
+        "t/src/main.js",
+        r#"import { frame, state, update } from "longshot/game";
+import { granted } from "longshot/items";
+import log from "longshot/log";
+import { load } from "longshot/mods";
+import { connect, fetch } from "longshot/net";
+import { hello } from "mod:local/lib";
+let n = 0;
+const ask = {
+  net() {
+    connect("wss://echo.example.org").then((s) => log.info(`connected ${s.open}`), (e) => log.info(`${e}`));
+    fetch("https://api.example.org/v1").then(() => log.info("fetched"), (e) => log.info(`fetch ${e.name}`));
+  },
+  lib() {
+    load("local/lib").then((l) => log.info(`loaded ${typeof l.hello}`), (e) => log.info(`load ${e.name}`));
+    hello().then((v) => log.info(v));
+  },
+};
+frame.on(() => log.info(`frame ${++n}`));
+update.on(() => {
+  const late = state().map === "test-village";
+  if (n === (late ? 2 : 1)) ask.net();
+  if (n === 2 && !late) ask.lib();
+  if (n === 2) for (;;) {}
+});
+granted.on(() => { log.info("granted"); ask.lib(); for (;;) {} });"#,
+    );
+    s.write(
+        "lib/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/lib", "name": "Lib", "version": "1.0.0", "api": "0.1", "runtime": "js", "multiplayer": "all",
+  "entry": "src/main.js", "exports": ["hello"] }"#,
+        ),
+    );
+    s.write("lib/src/main.js", r#"export function hello() { return "hello"; }"#);
+    s.write(
+        "t/test/t.test.js",
+        r#"const SPENT = /interrupted|over 50 ms of CPU/;
+const ANSWERS = ["fetch NetError", "connected true", "loaded function"];
+function begun(game, map) {
+  game.addMod("../lib");
+  game.net.server("wss://echo.example.org").on("connect", () => {});
+  game.enterMap(map);
+  return () => game.logs.map((l) => l.text);
+}
+export default {
+  "after its update": async (game, assert) => {
+    const said = begun(game, "test-field");
+    await game.frames(1);
+    await assert.rejects(game.frames(1), SPENT);
+    assert.deepEqual(said(), ["frame 1", "frame 2"]);
+    await game.frames(3);
+    assert.deepEqual(said().slice(2), ["frame 3", ...ANSWERS, "hello", "frame 4", "frame 5"]);
+    assert.equal(game.faults.length, 1, JSON.stringify(game.faults));
+  },
+  "after a kept event's listener": async (game, assert) => {
+    const said = begun(game, "test-village");
+    await game.frames(1);
+    game.takeItem("Item_Bomb", 5);
+    await assert.rejects(game.frames(1), SPENT);
+    await assert.rejects(game.frames(1), SPENT);
+    assert.deepEqual(said(), ["frame 1", "frame 2", "granted"]);
+    await game.frames(2);
+    assert.deepEqual(said().slice(3), ["frame 3", ...ANSWERS, "hello", "frame 4"]);
+    assert.equal(game.faults.length, 2, JSON.stringify(game.faults));
+  },
+};"#,
+    );
+    passes(&s, "t");
+}
+
+/// A socket that opens, hears a message and closes, all before the mod's next turn. In a frame the mod spent, all three are
+/// told in order at its next. In a frame with time left they are told in that frame, however many older answers of the
+/// mod's still wait: 200 here, 64 at most a frame.
+#[test]
+fn a_socket_that_opens_hears_and_closes_at_once_is_told_all_three() {
+    let s = Scratch::new("late-socket");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js", "multiplayer": "all",
+  "entry": "src/main.js", "permissions": ["state.read", "items.read"], "net": ["wss://echo.example.org"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { frame, state, update } from "longshot/game";
+import { granted } from "longshot/items";
+import log from "longshot/log";
+import { connect } from "longshot/net";
+import permissions from "longshot/permissions";
+let n = 0, answers = 0;
+const late = () => state().map === "test-village";
+const left = () => (late() ? `, answers left: ${answers < 200}` : "");
+function open() {
+  connect("wss://echo.example.org").then((s) => {
+    log.info("connected");
+    s.message.on((m) => log.info(`message ${m.text}`));
+    s.closed.on((c) => log.info(`closed ${c.code} ${c.reason}${left()}`));
+  }, (e) => log.info(`${e}`));
+}
+frame.on(() => log.info(`frame ${++n}`));
+update.on(() => {
+  if (n === 1 && !late()) open();
+  if (n !== 2) return;
+  if (late())
+    for (let i = 0; i < 200; i++) permissions.request("state.read").then(() => { if (++answers >= 200) log.info(`${answers} answers`); });
+  for (;;) {}
+});
+granted.on(() => { open(); for (;;) {} });"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"const SPENT = /interrupted|over 50 ms of CPU/;
+const TOLD = ["connected", "message hi"];
+function begun(game, map) {
+  let socket;
+  game.net.server("wss://echo.example.org").on("connect", (s) => { socket = s; });
+  game.enterMap(map);
+  return {
+    said: () => game.logs.map((l) => l.text),
+    hangUp() { socket.send("hi"); socket.close(1000, "bye"); },
+  };
+}
+export default {
+  "in a spent frame": async (game, assert) => {
+    const { said, hangUp } = begun(game, "test-field");
+    await game.frames(1);
+    hangUp();
+    await assert.rejects(game.frames(1), SPENT);
+    assert.deepEqual(said(), ["frame 1", "frame 2"]);
+    await game.frames(2);
+    assert.deepEqual(said().slice(2), ["frame 3", ...TOLD, "closed 1000 bye", "frame 4"]);
+    assert.equal(game.faults.length, 1, JSON.stringify(game.faults));
+  },
+  "with older answers waiting": async (game, assert) => {
+    const { said, hangUp } = begun(game, "test-village");
+    await game.frames(1);
+    game.takeItem("Item_Bomb", 5);
+    await assert.rejects(game.frames(1), SPENT);
+    await assert.rejects(game.frames(1), SPENT);
+    hangUp();
+    await game.frames(1);
+    assert.deepEqual(said().slice(2), ["frame 3", ...TOLD, "closed 1000 bye, answers left: true"]);
+    // (64 a frame at most, and fewer on a slow PC)
+    for (let i = 0; i < 200 && !said().includes("200 answers"); i++) await game.frames(1);
+    await game.frames(2);
+    assert.deepEqual(said().filter((l) => l.endsWith(" answers")), ["200 answers"], "all of them, each once");
+    assert.equal(game.faults.length, 2, JSON.stringify(game.faults));
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "in a spent frame").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "with older answers waiting").status, Status::Passed, "{r:#?}");
+}
+
+/// More messages for a mod whose frames are spent than one frame takes from the network engine (512): a second mod's
+/// message behind them is late by those frames alone. It comes once the first mod has time left, or once its third spent
+/// frame has stopped it; what waited for the first is told in order, each once.
+#[test]
+fn a_flood_for_a_spent_mod_holds_up_another_mods_message_for_its_spent_frames_only() {
+    let s = Scratch::new("late-flood");
+    for (dir, id) in [("a", "local/a"), ("t", "local/t")] {
+        s.write(
+            &format!("{dir}/mod.toml"),
+            crate::testing::toml_of(&format!(
+                r#"{{ "id": "{id}", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js", "multiplayer": "all",
+  "entry": "src/main.js", "permissions": ["state.read"], "net": ["wss://{dir}.example.org"] }}"#
+            )),
+        );
+    }
+    s.write(
+        "a/src/main.js",
+        r#"import { state, update } from "longshot/game";
+import log from "longshot/log";
+import { connect } from "longshot/net";
+let n = 0, heard = 0;
+update.on(() => {
+  if (++n === 1)
+    connect("wss://a.example.org").then((s) => s.message.on((m) => {
+      if (m.text !== String(heard++)) log.info(`${m.text} out of order`);
+      if (heard === 520) log.info("all in order");
+    }));
+  if (n === 3 || n === 4 || (n > 4 && state().map === "test-village")) for (;;) {}
+});"#,
+    );
+    s.write(
+        "t/src/main.js",
+        r#"import { frame } from "longshot/game";
+import log from "longshot/log";
+import { connect } from "longshot/net";
+let n = 0;
+frame.on(() => {
+  if (++n === 1)
+    connect("wss://t.example.org").then((s) => s.message.on((m) => log.info(`${m.text}`)));
+});"#,
+    );
+    s.write(
+        "t/test/t.test.js",
+        r#"async function flooded(game, assert, map) {
+  const a = game.addMod("../a");
+  const sockets = {};
+  for (const name of ["a", "t"])
+    game.net.server(`wss://${name}.example.org`).on("connect", (s) => { sockets[name] = s; });
+  game.enterMap(map);
+  await game.frames(2);
+  for (let i = 0; i < 520; i++) sockets.a.send(String(i));
+  sockets.t.send("hi");
+  await game.frames(2);
+  assert.equal(a.faults.length, 2, JSON.stringify(a.faults));
+  assert.deepEqual(game.logs.map((l) => l.text), [], "behind the 520");
+  await game.frames(2);
+  assert.deepEqual(game.logs.map((l) => l.text), ["hi"]);
+  assert.deepEqual(game.faults, []);
+  return a;
+}
+const heard = (a) => a.logs.map((l) => l.text).filter((t) => /in order|out of order/.test(t));
+export default {
+  "the first mod has time again": async (game, assert) => {
+    const a = await flooded(game, assert, "test-field");
+    assert.deepEqual(heard(a), ["all in order"]);
+    assert.ok(!a.stopped);
+    assert.equal(a.faults.length, 2);
+  },
+  "its third spent frame stops it": async (game, assert) => {
+    const a = await flooded(game, assert, "test-village");
+    assert.deepEqual(heard(a), []);
+    assert.ok(a.stopped);
+  },
+};"#,
+    );
+    passes(&s, "t");
+}
+
+/// A frame spent with a timer due, an item taken in it and another slot loaded after it: the next frame tells the item
+/// (as an older playthrough's), then the load, then calls the timer, which so sees that its playthrough is over; one
+/// cancelled by a kept event's listener is not called.
+#[test]
+fn a_spent_frames_events_and_the_load_after_it_come_before_its_timers() {
+    let s = a_mod_granted(
+        "late-events-and-timers",
+        r#"["state.read", "items.read", "storage"]"#,
+        r#"export default {
+  "in order": async (game, assert) => {
+    game.enterMap("test-field");
+    game.saveGame(0);
+    game.loadSlot(0);
+    await game.frames(5);
+    const before = game.logs.length;
+    game.takeItem("Item_Bomb", 5);
+    await assert.rejects(game.frames(1), /interrupted|over 50 ms of CPU/);
+    game.loadSlot(3);
+    await game.frames(2);
+    assert.deepEqual(game.logs.map((l) => l.text).slice(before), [
+      "frame 6", "granted false", "frame 7", "loaded", "timer, its playthrough: false", "frame 8",
+    ]);
+    assert.equal(game.faults.length, 1, JSON.stringify(game.faults));
+  },
+};"#,
+    );
+    s.write(
+        "src/main.js",
+        r#"import { frame, update } from "longshot/game";
+import { granted } from "longshot/items";
+import { save } from "longshot/storage";
+import { after } from "longshot/time";
+import log from "longshot/log";
+let n = 0, playing = null, cancelled;
+save.loaded.on((e) => { playing = e.playthroughId; log.info("loaded"); });
+granted.on((e) => { log.info(`granted ${e.currentSave}`); cancelled.off(); });
+frame.on(() => { log.info(`frame ${++n}`); if (n === 6) for (;;) {} });
+update.on(() => {
+  if (n !== 5) return;
+  const mine = playing;
+  cancelled = after(0, () => log.info("cancelled"));
+  after(0, () => log.info(`timer, its playthrough: ${mine !== null && mine === playing}`));
+});"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "in order").status, Status::Passed, "{r:#?}");
+}

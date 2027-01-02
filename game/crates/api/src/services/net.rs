@@ -100,6 +100,9 @@ struct NetMod {
 pub(crate) struct NetService {
     conns: BTreeMap<u32, Conn>,
     mods: BTreeMap<ModId, NetMod>,
+    /// What came for mods whose frame was spent, oldest first: told at their next frame with time left. Their
+    /// connections are as they were until then.
+    waiting: VecDeque<NetEvent>,
     /// The engine went: no link is asked for before this (`host_sys::time::now_ns`).
     gone_until: i64,
     next_conn: u32,
@@ -628,11 +631,29 @@ impl Services {
     /// What the engine said since the last frame (at most [`EVENTS_A_FRAME`] events): promises settled, messages and
     /// ends delivered. The engine gone: every connection ends, every grant is sent again on the next link, and no link
     /// is asked for for 10 s.
+    ///
+    /// Nothing is told to a mod whose frame is spent: its listeners and continuations would not run, and each event is
+    /// told once. Its events wait, in order per connection (a socket's answer, its messages and its close), and come
+    /// first in the next step that finds it with time left. They wait no longer than the mod runs: a frame past its time
+    /// is a fault, the third in a minute stops the mod, and a stopped mod's connections are gone.
     pub(crate) fn net_step(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
+        // (a mod's time only runs out in a step: one that waits again has its later events wait behind it)
+        for ev in std::mem::take(&mut self.net.get_mut().waiting) {
+            self.net_event(main, scripts, ev);
+        }
         // (IPC connections the engine never got: closed now, to their mod)
-        let dead: Vec<u32> =
-            self.net.get_mut().conns.iter().filter(|(_, c)| c.kind == Kind::Ipc && c.dead).map(|(k, _)| *k).collect();
-        for k in dead {
+        let dead: Vec<(u32, ModId)> = self
+            .net
+            .get_mut()
+            .conns
+            .iter()
+            .filter(|(_, c)| c.kind == Kind::Ipc && c.dead)
+            .map(|(k, c)| (*k, c.owner.clone()))
+            .collect();
+        for (k, owner) in dead {
+            if scripts.caller_left_ns(&owner) <= 0 {
+                continue;
+            }
             if let Some(c) = self.net.get_mut().conns.remove(&k) {
                 self.ipc_closed(
                     main,
@@ -645,6 +666,11 @@ impl Services {
             }
         }
         for _ in 0..EVENTS_A_FRAME {
+            // (no new events are taken while a frame's worth waits. That is no bound on the bytes, nor an exact one on the
+            // number: an engine that goes adds an end for each connection. What is not taken stays with the engine)
+            if self.net.get_mut().waiting.len() >= EVENTS_A_FRAME {
+                break;
+            }
             match engine::poll() {
                 Poll::None => break,
                 Poll::Gone => {
@@ -665,6 +691,25 @@ impl Services {
         n.gone_until = host_sys::time::now_ns() + GONE_NS;
         let all = std::mem::take(&mut n.conns);
         for (k, c) in all {
+            if scripts.caller_left_ns(&c.owner) <= 0 {
+                // (its mod's frame is spent: the connection ends at its next, after what waits of it)
+                let n = self.net.get_mut();
+                n.conns.insert(k, c);
+                n.waiting.push_back(NetEvent {
+                    kind: EventKind::Closed,
+                    conn: k,
+                    result: NetResult::Unavailable,
+                    status: 0,
+                    code: 1006,
+                    binary: false,
+                    url: None,
+                    headers: None,
+                    protocol: None,
+                    reason: Some("the network engine has gone".into()),
+                    data: Vec::new(),
+                });
+                continue;
+            }
             match c.kind {
                 Kind::Ipc => {
                     self.ipc_closed(main, scripts, k, &c, "the network engine has gone", Some(NetResult::Unavailable))
@@ -719,7 +764,13 @@ impl Services {
 
     fn net_event(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost, mut ev: NetEvent) {
         let k = ev.conn;
-        let Some(kind) = self.net.get_mut().conns.get(&k).map(|c| c.kind) else { return }; // (closed and forgotten)
+        let n = self.net.get_mut();
+        let Some(c) = n.conns.get(&k) else { return }; // (closed and forgotten)
+        if scripts.caller_left_ns(&c.owner) <= 0 {
+            n.waiting.push_back(ev);
+            return;
+        }
+        let kind = c.kind;
         if kind == Kind::Ipc {
             self.ipc_event(main, scripts, ev);
             return;

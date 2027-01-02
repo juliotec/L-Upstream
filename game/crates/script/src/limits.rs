@@ -19,7 +19,9 @@
 //!   poll at its next step once a call's budget has passed on the wall clock. Time in one builtin is not interrupted:
 //!   a callback that ran past its budget there is a fault when it returns.
 //! - **mod a frame** 2 ms of one mod's script in a game frame is warned about (at most every 10 s), 50 ms faults;
-//!   sustained overruns past 5 ms/frame are tracked by a wall-time-drained leaky bucket.
+//!   sustained overruns past 5 ms/frame are tracked by a wall-time-drained leaky bucket. Past the 50 ms the mod's
+//!   callbacks are not run until the next frame; the events that happen once (the schema's `waits`) are kept for their
+//!   listeners until then, [`LATE_EVENTS`] calls at most.
 //! - **all a frame** 4 ms of every mod's script together in a frame is warned about.
 //! - **faults** 3 in a minute stop the mod for the session. One call that ran more than [`OVERRUN_STOP_NS`] of CPU past
 //!   its budget stops it at once.
@@ -71,6 +73,9 @@ pub const LOG_LINES: u32 = 100;
 pub const STACK: usize = 1 << 20;
 /// A mod's subscriptions (their slots), all events and callbacks together.
 pub const SUBSCRIPTIONS: usize = 1024;
+/// Calls of listeners a mod's spent frame kept from an event that waits, kept for its next frame; the ones past it are
+/// not told, with a line in the log.
+pub const LATE_EVENTS: usize = 256;
 /// Bytes of one module's source.
 pub const MODULE_MAX: usize = 8 << 20;
 /// Bytes of one module's source map.
@@ -93,7 +98,8 @@ pub const RECORD_FIELDS: usize = 16;
 pub const RECORD_DEPTH: usize = 4;
 /// Settlements of the API's promises handed to the mods in one frame, all mods together.
 pub const SETTLE_A_FRAME: usize = 64;
-/// Wall time the settlements of one frame may take, all mods together.
+/// Wall time the settlements of one frame may take, all mods together, the look for those a spent mod's
+/// frame holds back (`bind::settle_some`).
 pub const SETTLE_NS: i64 = 2_000_000;
 /// The CPU budget of what reads an exception or a draft back (the mod's getters may run).
 pub const DESCRIBE_NS: i64 = 1_000_000;

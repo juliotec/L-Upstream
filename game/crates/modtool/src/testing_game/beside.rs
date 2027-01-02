@@ -182,6 +182,9 @@ impl ScriptHost for Beside<'_> {
     fn fire(&mut self, main: &MainThread, services: &mut Services, event: u16, payload: &Value, to: Option<&ModId>) {
         self.inner.fire(main, services, event, payload, to);
     }
+    fn fire_late(&mut self, main: &MainThread, services: &mut Services) {
+        self.inner.fire_late(main, services);
+    }
     fn settle(&mut self, main: &MainThread, services: &mut Services) {
         self.inner.settle(main, services);
     }

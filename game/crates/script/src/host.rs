@@ -5,7 +5,6 @@
 //! the main thread's token for its length (crate::qjs::lend), so a script's call into the API reaches them. The lend is
 //! shared: a callback a service calls now may call the API again.
 
-use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -21,9 +20,7 @@ use host_sys::time::now_ns;
 
 use crate::bind;
 use crate::engine::{Limits, RuntimeHost};
-use crate::limits::{
-    ALL_FRAME_WARN_NS, CALLBACK_NS, ENTRY_NS, MOD_FRAME_FAULT_NS, SETTLE_A_FRAME, SETTLE_NS, WARN_EVERY_NS,
-};
+use crate::limits::{ALL_FRAME_WARN_NS, CALLBACK_NS, ENTRY_NS, MOD_FRAME_FAULT_NS, WARN_EVERY_NS};
 use crate::natives::NativeSpec;
 use crate::runtime::{InspectLog, InspectNumbers, ModState, ModStats, Shared};
 use crate::worker::{Pool, WorkerServices};
@@ -33,7 +30,7 @@ pub struct QuickJsHost {
     shared: Rc<Shared>,
     pool: Arc<Pool>,
     running: Vec<Rc<ModState>>,
-    backlog: VecDeque<(u64, Settled)>,
+    backlog: bind::Backlog,
     all_warned: i64,
     limits: Limits,
     live: Option<LiveRun>,
@@ -103,7 +100,7 @@ impl QuickJsHost {
             shared,
             pool,
             running: Vec::new(),
-            backlog: VecDeque::new(),
+            backlog: bind::Backlog::default(),
             all_warned: 0,
             limits: Limits::default(),
             live: None,
@@ -603,32 +600,31 @@ impl ScriptHost for QuickJsHost {
         self.fire_one(main, services, ei, None, &mut bind::Payload::One(payload), to);
     }
 
+    fn fire_late(&mut self, main: &MainThread, services: &mut Services) {
+        // (none kept: nothing lent; the case of every frame but the one after a mod spent its own)
+        let mods: Vec<Rc<ModState>> =
+            self.running.iter().filter(|m| !m.stopped.get() && !m.bind.borrow().late.is_empty()).cloned().collect();
+        if mods.is_empty() {
+            return;
+        }
+        self.lend(main, services, || mods.iter().for_each(|m| bind::late_run(m)));
+    }
+
     fn settle(&mut self, main: &MainThread, services: &mut Services) {
         self.backlog.extend(self.shared.settlements.take(main));
         if self.backlog.is_empty() {
             return;
         }
         let mods = self.running.clone();
-        let t0 = now_ns();
         let backlog = &mut self.backlog;
         let shared = Rc::clone(&self.shared);
         lend_to(&shared, main, services, || {
-            // (what the settlements of one frame may cost, all mods together; the rest wait, in order)
-            // (a part counts as one settlement)
-            let mut done = 0;
-            while done < SETTLE_A_FRAME && now_ns() - t0 < SETTLE_NS {
-                let Some((id, settled)) = backlog.pop_front() else { break };
-                for m in &mods {
-                    if bind::settle(m, id, &settled) {
-                        break;
-                    }
-                }
-                if let Settled::Part { json, .. } = &settled {
+            let done = bind::settle_some(&mods, backlog, |settled| {
+                if let Settled::Part { json, .. } = settled {
                     // (handed to its mod, or dropped with its promise)
                     shared.settlements.handed(main, json.as_str().len());
                 }
-                done += 1;
-            }
+            });
             if done > 0 {
                 shared.settlements.taken(main);
             }

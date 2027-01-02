@@ -617,6 +617,22 @@ impl ModState {
         self.frame_ns.get() >= MOD_FRAME_FAULT_NS && self.depth.get() == 0 && !self.is_worker() && !self.uncounted.get()
     }
 
+    /// [`Self::frame_over`] at a callback not run for it (`at`): said with one fault for the frame, in the first one.
+    pub fn frame_spent(&self, at: &str) -> bool {
+        if !self.frame_over() {
+            return false;
+        }
+        if !self.frame_faulted.get() {
+            let what = format!(
+                "its script ran {:.1} ms in one frame, over {} ms of CPU: its callbacks are not run until the next frame",
+                say_ms(self.frame_ns.get()),
+                MOD_FRAME_FAULT_NS / 1_000_000
+            );
+            self.fault(FaultKind::Frame, at, &what);
+        }
+        true
+    }
+
     /// `f.call(this, ...args)` of the mod's under `budget_ns`, then the jobs it queued. A throw, an interrupt, an
     /// allocation refused, a promise rejected with nothing to handle it, or a run past the budget is a fault, counted
     /// (at most one a call); with `keep_throw`, the function's own throw is handed back instead
@@ -626,22 +642,13 @@ impl ModState {
             return Called::Faulted;
         }
         // (the frame's budget, kept during the frame: a mod's outermost call gets no more than what is left of its
-        // frame fault budget, so the interrupt cuts the call that crosses it; once it is spent, the mod's callbacks are not run until
-        // the next frame, with one fault for the frame. Not a worker's: its pool thread has budgets of its own)
+        // frame fault budget, so the interrupt cuts the call that crosses it; once it is spent, none is run)
+        if self.frame_spent(at) {
+            return Called::Faulted;
+        }
         let mut frame_cut = false;
         if self.depth.get() == 0 && !self.is_worker() && !self.uncounted.get() {
             let left = MOD_FRAME_FAULT_NS - self.frame_ns.get();
-            if left <= 0 {
-                if !self.frame_faulted.get() {
-                    let what = format!(
-                        "its script ran {:.1} ms in one frame, over {} ms of CPU: its callbacks wait for the next frame",
-                        say_ms(self.frame_ns.get()),
-                        MOD_FRAME_FAULT_NS / 1_000_000
-                    );
-                    self.fault(FaultKind::Frame, at, &what);
-                }
-                return Called::Faulted;
-            }
             if left < budget_ns {
                 budget_ns = left;
                 frame_cut = true;

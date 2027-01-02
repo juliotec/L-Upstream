@@ -239,6 +239,10 @@ events let a mod watch them run; none changes anything.
   (`"action"` or `"query"`), `actor` and `actorSub`, `name`, `params` (by name, as the flowchart has them) and a
   query's `answer` (`null` for an action). At most 256 steps are kept between two frames.
 
+That is what the game hands out in a frame. A mod whose [50 ms of that frame are spent](scripting.md#a-frame-whose-50-ms-are-spent)
+misses the three events told after that, and is not told them later: it can hear an `eventEnded` whose `eventStarted` it
+missed, or miss some of a flow's steps. Other mods still hear them.
+
 When to expect `eventStarted` and `eventEnded`:
 
 - Some events (a conversation, a minigame's results) have no name yet as they begin. Their `eventStarted` is held until

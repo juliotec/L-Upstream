@@ -15,6 +15,9 @@
 pub(crate) mod tables;
 pub(crate) mod values;
 
+use std::collections::VecDeque;
+use std::rc::{Rc, Weak};
+
 use api::bindings::{ApiServices, IdsOf};
 use api::call::{CallCx, CallHost, Promise, Settled};
 use api::error::{ApiError, ApiResult, ErrorClass};
@@ -23,7 +26,9 @@ use api::{CallbackId, Context as Place, ModId, Value};
 use host_sys::time::{now_ns, thread_user_ns};
 
 use crate::error::{EngineError, FaultKind};
-use crate::limits::{ARGS, CALLBACK_NS, DESCRIBE_NS, KEYED, PROMISES, SUBSCRIPTIONS};
+use crate::limits::{
+    ARGS, CALLBACK_NS, DESCRIBE_NS, KEYED, LATE_EVENTS, PROMISES, SETTLE_A_FRAME, SETTLE_NS, SUBSCRIPTIONS,
+};
 use crate::qjs::sys::{JS_PROP_C_W_E, JS_PROP_ENUMERABLE};
 use crate::qjs::{Atom, JsResult, Thrown, Val};
 use crate::runtime::{Interrupt, ModState, Shared};
@@ -70,6 +75,18 @@ pub(crate) struct Pending {
     pub parts: Option<(Val, u32)>,
 }
 
+/// A listener's call its mod's spent frame kept back: an event that waits (`EvDesc::waits`), told at the next frame
+/// ([`late_run`]).
+pub(crate) struct Late {
+    /// The event (its index in the tables).
+    ei: usize,
+    /// The subscription's id: gone, it is not told.
+    sub: u32,
+    payload: Value,
+    /// Whose save data it was told of (`Storage::save_serial`).
+    save: u32,
+}
+
 /// What the running API call holds (put back after a nested one).
 #[derive(Default)]
 pub(crate) struct CallFrame {
@@ -107,6 +124,10 @@ pub(crate) struct BindState {
     pub subs: Vec<Sub>,
     pub live: usize,
     pub next_sub: u32,
+    /// The listeners' calls kept for the next frame, oldest first (at most [`LATE_EVENTS`]), and whether the log said
+    /// they are full since they were last empty.
+    pub late: VecDeque<Late>,
+    pub late_full: bool,
     /// The API's promises not settled yet.
     pub promises: Vec<Pending>,
     /// The running call's.
@@ -739,7 +760,7 @@ pub(crate) enum Payload<'a> {
 
 /// One mod's subscribers of the event (of the one handle, when given), in the order it subscribed, each with its own
 /// copy of the payload and its own budget. A listener added during the round waits for the next; one taken off is not
-/// called.
+/// called. An event that waits (`EvDesc::waits`) is kept for the listeners the mod's spent frame has no time for.
 pub(crate) fn fire_mod(
     m: &ModState,
     ei: usize,
@@ -757,7 +778,7 @@ pub(crate) fn fire_mod(
         if m.stopped.get() {
             break;
         }
-        let (f, made) = {
+        let (f, sub, made) = {
             let b = m.bind.borrow();
             let Some(s) = b.subs.get(i) else { break };
             if s.kind != SubKind::Event(ei) || s.round == round {
@@ -778,24 +799,88 @@ pub(crate) fn fire_mod(
                     None => continue,
                 },
             };
-            (f, made)
+            (f, s.id, made)
         };
         let payload = match (&made, &*payload) {
             (Some(p), _) => p,
             (None, Payload::One(p)) => *p,
             (None, Payload::Each(_)) => continue,
         };
-        m.cx.update_stack_top();
-        match values::to_js(m, payload, false) {
-            Ok(arg) => {
-                m.call(&f, &[arg], at, CALLBACK_NS);
-            }
-            Err(Thrown) => {
-                m.cx.clear_exception();
-                m.fault(FaultKind::Host, at, "its payload could not be made: out of memory");
-            }
+        // (one kept already: the ones after it wait too, so each listener is told in the order they happened)
+        if ev.waits && (m.frame_spent(at) || !m.bind.borrow().late.is_empty()) {
+            late_keep(m, ei, sub, payload);
+            continue;
+        }
+        tell(m, &f, payload, at);
+    }
+}
+
+/// One listener called with its own copy of the payload.
+fn tell(m: &ModState, f: &Val, payload: &Value, at: &str) {
+    m.cx.update_stack_top();
+    match values::to_js(m, payload, false) {
+        Ok(arg) => {
+            m.call(f, &[arg], at, CALLBACK_NS);
+        }
+        Err(Thrown) => {
+            m.cx.clear_exception();
+            m.fault(FaultKind::Host, at, "its payload could not be made: out of memory");
         }
     }
+}
+
+/// One listener's call kept for the mod's next frame. Not a stopped mod's (the fault of its spent frame may have been
+/// its last), and none past [`LATE_EVENTS`]: the ones kept stay without a gap, and the log says so once. A call each,
+/// not an event: 32 listeners fill it with eight events. (The payloads are small: names, numbers and ids.)
+fn late_keep(m: &ModState, ei: usize, sub: u32, payload: &Value) {
+    if m.stopped.get() {
+        return;
+    }
+    let save = m.shared.full.with(|s| s.map_or(0, |s| s.storage.borrow().save_serial()));
+    let mut b = m.bind.borrow_mut();
+    if b.late.len() < LATE_EVENTS {
+        b.late.push_back(Late { ei, sub, payload: payload.clone(), save });
+    } else if !std::mem::replace(&mut b.late_full, true) {
+        host_sys::log::warn(&format!(
+            "script runtime: {}: {LATE_EVENTS} events wait for its next frame already: {} and what follows it in this \
+             frame are not told",
+            m.label, m.shared.tables.events[ei].path
+        ));
+    }
+}
+
+/// The calls the mod's spent frame kept back, oldest first, until its budget is spent again (the rest stay). One whose
+/// listener was taken off, whose permission was taken back or which is no longer true of the save loaded since
+/// (`Services::late_event`) is dropped. A listener cut by the budget is not called again: it began.
+pub(crate) fn late_run(m: &ModState) {
+    let t = m.shared.tables;
+    loop {
+        let next = m.bind.borrow().late.front().map(|l| l.ei);
+        let Some(ei) = next else { break };
+        let at = listener_where(t, ei);
+        if m.stopped.get() || m.frame_spent(&at) {
+            return;
+        }
+        let late = m.bind.borrow_mut().late.pop_front();
+        let Some(l) = late else { break };
+        let ev = &t.events[ei];
+        if !delivered(m, ev.permission) {
+            continue;
+        }
+        let f = {
+            let b = m.bind.borrow();
+            b.subs.iter().find(|s| s.id == l.sub && s.kind == SubKind::Event(ei)).and_then(|s| s.func.clone())
+        };
+        let Some(f) = f else { continue };
+        let payload = m.shared.full.with(|s| match s {
+            Some(s) => s.late_event(ev.path, l.payload, l.save),
+            None => Some(l.payload),
+        });
+        if let Some(p) = payload {
+            tell(m, &f, &p, &at);
+        }
+    }
+    m.bind.borrow_mut().late_full = false;
 }
 
 /// The function the together source gave `native.onDeliver` called with `kind` and `args` (a worker's message, another
@@ -1002,6 +1087,97 @@ pub(crate) fn take_kept(m: &ModState) -> Vec<(String, Result<Json, String>)> {
 }
 
 // ---- asynchronous calls: their promises, settled at the acquire phase
+
+/// Whether the promise `id` is a running mod's, not settled yet.
+fn awaits(m: &ModState, id: u64) -> bool {
+    !m.stopped.get() && m.bind.borrow().promises.iter().any(|p| p.id == id)
+}
+
+/// Answers in the order they were settled, each with its promise's id.
+type Answers = VecDeque<(u64, Settled)>;
+
+/// The answers settled and not handed to their mods yet, oldest first.
+#[derive(Default)]
+pub(crate) struct Backlog {
+    queue: Answers,
+    /// Those reached while their mod's frame was spent, a queue a mod, each older than any of its in `queue`. Put here
+    /// once: a frame that finds the mod spent again looks at the mod, not at its answers.
+    held: Vec<(Weak<ModState>, Answers)>,
+}
+
+impl Backlog {
+    pub(crate) fn extend(&mut self, answers: Vec<(u64, Settled)>) {
+        self.queue.extend(answers);
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.queue.is_empty() && self.held.is_empty()
+    }
+
+    fn hold(&mut self, m: &Rc<ModState>, answer: (u64, Settled)) {
+        match self.held.iter_mut().find(|(of, _)| std::ptr::eq(of.as_ptr(), Rc::as_ptr(m))) {
+            Some((_, q)) => q.push_back(answer),
+            None => self.held.push((Rc::downgrade(m), VecDeque::from([answer]))),
+        }
+    }
+
+    /// The oldest answer held for a mod that has time again, or for one that stopped (nobody takes it then).
+    fn held_no_more(&mut self) -> Option<(u64, Settled)> {
+        let i = self
+            .held
+            .iter()
+            .position(|(of, _)| of.upgrade().is_none_or(|m| m.stopped.get() || !m.frame_spent(CONTINUATION)))?;
+        let answer = self.held[i].1.pop_front();
+        if self.held[i].1.is_empty() {
+            self.held.remove(i);
+        }
+        answer
+    }
+}
+
+/// Where a fault says a spent mod's answer was.
+const CONTINUATION: &str = "a Promise's continuation";
+
+/// The oldest answers of `backlog` handed to their mods, as many as one frame settles, all mods together (a part counts
+/// as one), each `handed` after it: how many. The rest wait, a mod's in order.
+///
+/// An answer of a mod whose frame is spent waits too: its continuation would not run, and an answer is handed over
+/// once. Such answers do not count in the number, but finding and holding them is in the time, as all of this is: a
+/// long row of them can keep the others' behind it waiting for a few frames, once. They wait no longer than the mod
+/// runs (each such frame is a fault of its); a stopped mod's are dropped as any answer nobody waits for.
+pub(crate) fn settle_some(mods: &[Rc<ModState>], backlog: &mut Backlog, mut handed: impl FnMut(&Settled)) -> usize {
+    let t0 = now_ns();
+    let mut done = 0;
+    // (one answer at least, handed over or held: whatever the time, the row gets shorter)
+    loop {
+        let (id, settled) = match backlog.held_no_more() {
+            Some(answer) => answer,
+            None => {
+                let Some(answer) = backlog.queue.pop_front() else { break };
+                if let Some(m) = mods.iter().find(|m| m.frame_over() && awaits(m, answer.0)) {
+                    m.frame_spent(CONTINUATION);
+                    backlog.hold(m, answer);
+                    if now_ns() - t0 < SETTLE_NS {
+                        continue;
+                    }
+                    break;
+                }
+                answer
+            }
+        };
+        for m in mods {
+            if settle(m, id, &settled) {
+                break;
+            }
+        }
+        handed(&settled);
+        done += 1;
+        if done >= SETTLE_A_FRAME || now_ns() - t0 >= SETTLE_NS {
+            break;
+        }
+    }
+    done
+}
 
 /// A promise settled: its mod's continuation called with the value (or an instance of its own error class); a part of
 /// its answer parsed in its runtime and its members defined on the promise's array, the last resolving it with the
@@ -1907,14 +2083,18 @@ mod tests {
 
     /// [`runtime`] over tables with these events.
     fn runtime_with(src: &str, events: Vec<tables::EvDesc>) -> std::rc::Rc<ModState> {
-        let shared = Shared::new(
-            tables::fake::tables(Vec::new(), events),
-            &[],
-            std::sync::Arc::new(api::call::Settlements::default()),
-        );
+        runtime_in(&shared_with(events), src)
+    }
+
+    fn shared_with(events: Vec<tables::EvDesc>) -> std::rc::Rc<Shared> {
+        let settlements = std::sync::Arc::new(api::call::Settlements::default());
+        Shared::new(tables::fake::tables(Vec::new(), events), &[], settlements)
+    }
+
+    fn runtime_in(shared: &std::rc::Rc<Shared>, src: &str) -> std::rc::Rc<ModState> {
         let dir = std::path::PathBuf::from("/nonexistent/longshot-script-test");
         let host = crate::engine::RuntimeHost::for_mod(ModId::new("me/test"), dir, false);
-        let m = crate::runtime::make(host, &crate::engine::Limits::default(), &shared).expect("a runtime");
+        let m = crate::runtime::make(host, &crate::engine::Limits::default(), shared).expect("a runtime");
         m.made.borrow_mut().push(crate::runtime::MadeSource { name: "/main.js".into(), src: src.into() });
         assert_eq!(m.run_entry("main.js", crate::limits::ENTRY_NS), Ok(()));
         m
@@ -1948,10 +2128,9 @@ mod tests {
         m.destroy();
     }
 
-    #[test]
-    fn an_events_subscriptions_are_listed_with_their_filters() {
-        // (two events, then a watched one: its filter required)
-        let ev = |name: &'static str, required: bool| tables::EvDesc {
+    /// An event "t.`name`" of hand-made tables, one that waits for a mod's next frame or not.
+    fn event(name: &'static str, waits: bool) -> tables::EvDesc {
+        tables::EvDesc {
             path: name,
             ns: Some(1),
             name,
@@ -1959,8 +2138,282 @@ mod tests {
             feature: None,
             handle: None,
             to_mod: false,
-            filter: required.then_some(tables::EventFilter { name: "F", parse: None, required }),
+            waits,
+            filter: None,
             filter_ids: None,
+        }
+    }
+
+    /// A mod whose functions `a` and `b` note what they are told, over the events "kept" (0, it waits) and "lost" (1).
+    fn noting() -> std::rc::Rc<ModState> {
+        runtime_with(
+            "globalThis.got = [];\n\
+             globalThis.a = (e) => { got.push(`a${e.n}`); };\n\
+             globalThis.b = (e) => { got.push(`b${e.n}`); };\n",
+            vec![event("kept", true), event("lost", false)],
+        )
+    }
+
+    fn listen(m: &ModState, ei: usize, name: &str, matcher: Option<Value>) -> u32 {
+        let f = m.cx.get(&m.cx.global(), name).expect("the global");
+        let mut s = plain_sub(SubKind::Event(ei), &f);
+        s.matcher = matcher;
+        sub_take(m, s, "a test").expect("a slot").0
+    }
+
+    fn numbered(n: i64) -> Value {
+        Value::Record(vec![("n".into(), Value::Int(n))])
+    }
+
+    fn fire(m: &ModState, ei: usize, n: i64) {
+        fire_mod(m, ei, None, &mut Payload::One(&numbered(n)), 1, "a test");
+    }
+
+    /// The stand-in host's clock stands still unless moved: each read moves it `ns` on while this is kept.
+    fn ticking(ns: i64) -> impl Drop {
+        struct Ticking;
+        impl Drop for Ticking {
+            fn drop(&mut self) {
+                host_sys::fake::set_tick(0);
+            }
+        }
+        host_sys::fake::set_tick(ns);
+        Ticking
+    }
+
+    /// What the mod's functions noted so far, as JSON.
+    fn got(m: &ModState) -> String {
+        let v = m.cx.get(&m.cx.global(), "got").expect("the global");
+        let s = m.cx.stringify(&v).expect("its text");
+        m.cx.to_string_lossy(&s).expect("a string")
+    }
+
+    #[test]
+    fn an_event_that_waits_is_told_once_at_the_mods_next_frame_and_another_is_not() {
+        let m = noting();
+        listen(&m, 0, "a", None);
+        listen(&m, 0, "b", Some(numbered(2)));
+        listen(&m, 1, "a", None);
+        fire(&m, 0, 1);
+        assert_eq!(got(&m), "[\"a1\"]", "in its frame while the budget lasts");
+        m.frame_ns.set(crate::limits::MOD_FRAME_FAULT_NS);
+        for n in [2, 3] {
+            fire(&m, 0, n);
+            fire(&m, 1, n);
+        }
+        assert_eq!(got(&m), "[\"a1\"]", "the frame spent");
+        assert_eq!(m.faults_total.get(), 1, "one fault for the frame");
+        late_run(&m);
+        assert_eq!(got(&m), "[\"a1\"]", "still the spent frame");
+        m.frame_begin();
+        late_run(&m);
+        assert_eq!(got(&m), "[\"a1\",\"a2\",\"b2\",\"a3\"]", "in order, each filter's own, \"lost\" not at all");
+        m.frame_begin();
+        late_run(&m);
+        assert_eq!(got(&m), "[\"a1\",\"a2\",\"b2\",\"a3\"]", "once");
+        m.destroy();
+    }
+
+    #[test]
+    fn an_event_that_waits_is_not_told_to_a_listener_taken_off_or_added_since() {
+        let m = noting();
+        let a = listen(&m, 0, "a", None);
+        m.frame_ns.set(crate::limits::MOD_FRAME_FAULT_NS);
+        fire(&m, 0, 1);
+        slot_free(&m, a);
+        // (in the slot a left)
+        listen(&m, 0, "b", None);
+        m.frame_begin();
+        late_run(&m);
+        assert_eq!(got(&m), "[]");
+        assert!(m.bind.borrow().late.is_empty());
+        m.destroy();
+    }
+
+    /// A kept event's listener that spends the next frame as well: it began, so it is not called again, and what
+    /// follows it waits one frame more, in order, with what is fired meanwhile behind it.
+    #[test]
+    fn what_a_late_listener_leaves_no_time_for_waits_one_frame_more() {
+        let m = runtime_with(
+            "globalThis.got = [];\n\
+             globalThis.a = (e) => { got.push(`a${e.n}`); if (e.n === 1) for (;;) {} };\n",
+            vec![event("kept", true)],
+        );
+        listen(&m, 0, "a", None);
+        m.frame_ns.set(crate::limits::MOD_FRAME_FAULT_NS);
+        fire(&m, 0, 1);
+        fire(&m, 0, 2);
+        m.frame_begin();
+        {
+            let _tick = ticking(50_000);
+            late_run(&m);
+        }
+        assert!(m.frame_over(), "the listener spent the frame");
+        assert_eq!(got(&m), "[\"a1\"]");
+        m.frame_ns.set(crate::limits::MOD_FRAME_FAULT_NS);
+        fire(&m, 0, 3);
+        assert_eq!(m.bind.borrow().late.len(), 2);
+        m.frame_begin();
+        late_run(&m);
+        assert_eq!(got(&m), "[\"a1\",\"a2\",\"a3\"]");
+        assert_eq!(m.faults_total.get(), 2, "one for each spent frame");
+        assert!(!m.stopped.get());
+        m.destroy();
+    }
+
+    /// Promises of the mod's, each noting `name` and its number once answered: their ids.
+    fn waiting(m: &ModState, name: &str, n: usize) -> Vec<u64> {
+        (0..n)
+            .map(|i| {
+                let id = m.shared.promise_serial.get() + 1;
+                m.shared.promise_serial.set(id);
+                let src = format!("(() => {{ got.push('{name}{i}'); }})");
+                let resolve = m.cx.eval_global(&src, "<t>", false).expect("a function");
+                let p = Pending { id, reject: resolve.clone(), resolve, parts: None };
+                m.bind.borrow_mut().promises.push(p);
+                id
+            })
+            .collect()
+    }
+
+    fn answer(id: u64) -> (u64, Settled) {
+        (id, Settled::Whole(Ok(Value::Null)))
+    }
+
+    /// Two mods over the same tables, the first one's frame spent.
+    fn a_spent_and_a_well() -> [Rc<ModState>; 2] {
+        let shared = shared_with(Vec::new());
+        let mods = [(); 2].map(|()| runtime_in(&shared, "globalThis.got = [];"));
+        spend(&mods[0]);
+        mods
+    }
+
+    fn spend(m: &ModState) {
+        m.frame_begin();
+        m.frame_ns.set(crate::limits::MOD_FRAME_FAULT_NS);
+    }
+
+    /// The ids held for the one mod that has any.
+    fn held(backlog: &Backlog) -> Vec<u64> {
+        assert_eq!(backlog.held.len(), 1);
+        backlog.held[0].1.iter().map(|a| a.0).collect()
+    }
+
+    /// A spent mod's full backlog ahead of another mod's answers: the other's are handed over, the spent mod's wait in
+    /// order, and go with it when it stops.
+    #[test]
+    fn a_spent_mods_held_answers_let_another_mods_by_and_end_with_it() {
+        let mods = a_spent_and_a_well();
+        let [slow, well] = &mods;
+        let part = |id: u64| (id, Settled::Part { json: api::Json::parse("[1]").expect("JSON"), last: false });
+        let slows = waiting(slow, "s", PROMISES);
+        let mut answers: Vec<_> = slows.iter().copied().map(answer).collect();
+        // (a long answer in parts, the last of the spent mod's)
+        answers.extend((0..1000).map(|_| part(slows[PROMISES - 1])));
+        let order: Vec<u64> = answers.iter().map(|a| a.0).collect();
+        answers.extend(waiting(well, "w", 3).into_iter().map(answer));
+        let mut backlog = Backlog::default();
+        backlog.extend(answers);
+        // (a turn holds as many as its time allows: how many turns that takes is this PC's speed, each does one at least)
+        let (mut turns, mut handed) = (0, 0);
+        while !backlog.queue.is_empty() {
+            turns += 1;
+            assert!(turns <= order.len() + 3, "{} left", backlog.queue.len());
+            settle_some(&mods, &mut backlog, |_| handed += 1);
+        }
+        assert_eq!((handed, got(well).as_str()), (3, "[\"w0\",\"w1\",\"w2\"]"));
+        assert_eq!((held(&backlog), got(slow).as_str()), (order.clone(), "[]"));
+        spend(slow);
+        assert_eq!(settle_some(&mods, &mut backlog, |_| handed += 1), 0, "spent again");
+        assert_eq!((held(&backlog), slow.faults_total.get()), (order, 2), "one fault for each spent frame");
+        // (stopped while they are held: let go a frame's share at a time, handed to nobody, each told as handed)
+        slow.stop("a test");
+        let mut frames = 0;
+        while !backlog.is_empty() {
+            frames += 1;
+            assert!(frames <= PROMISES + 1000, "answers left");
+            settle_some(&mods, &mut backlog, |_| handed += 1);
+        }
+        assert_eq!(handed, 3 + PROMISES + 1000);
+        assert_eq!(got(slow), "[]");
+        mods.iter().for_each(|m| m.destroy());
+    }
+
+    /// The time a frame's settlements have is for the answers held back too, however many there are, and each is held
+    /// once: a later frame of the spent mod does not go through them again.
+    #[test]
+    fn holding_a_spent_mods_answers_keeps_to_the_frames_time() {
+        const MANY: usize = 300_000;
+        let mods = a_spent_and_a_well();
+        let [slow, _] = &mods;
+        // (the promise asked for is the last of the mod's: each look goes through all of them)
+        let id = *waiting(slow, "s", PROMISES).last().expect("a promise");
+        let mut backlog = Backlog::default();
+        backlog.extend((0..MANY).map(|_| answer(id)).collect());
+        let _tick = ticking(1_000);
+        assert_eq!(settle_some(&mods, &mut backlog, |_| panic!("handed to a spent mod")), 0);
+        let first = held(&backlog).len();
+        assert!((1..MANY).contains(&first), "{first} of {MANY} held in one turn of {SETTLE_NS} ns");
+        spend(slow);
+        settle_some(&mods, &mut backlog, |_| panic!("handed to a spent mod"));
+        let second = held(&backlog).len();
+        assert!(second > first, "goes on where it was: {first}, then {second}");
+        assert_eq!(second + backlog.queue.len(), MANY, "none lost");
+        mods.iter().for_each(|m| m.destroy());
+    }
+
+    /// A mod with time again gets what was held for it first, then what came since, in order.
+    #[test]
+    fn held_answers_come_before_the_ones_settled_since() {
+        let mods = a_spent_and_a_well();
+        let [slow, _] = &mods;
+        let ids = waiting(slow, "s", 4);
+        let mut backlog = Backlog::default();
+        backlog.extend(ids[..2].iter().copied().map(answer).collect());
+        while !backlog.queue.is_empty() {
+            assert_eq!(settle_some(&mods, &mut backlog, |_| ()), 0);
+        }
+        backlog.extend(ids[2..].iter().copied().map(answer).collect());
+        slow.frame_begin();
+        // (a turn past its time ends early: four turns at most)
+        let done: usize = (0..4).map(|_| settle_some(&mods, &mut backlog, |_| ())).sum();
+        assert_eq!((done, got(slow).as_str()), (4, "[\"s0\",\"s1\",\"s2\",\"s3\"]"));
+        assert!(backlog.is_empty());
+        mods.iter().for_each(|m| m.destroy());
+    }
+
+    #[test]
+    fn the_events_that_wait_are_bounded_and_end_with_the_mod() {
+        let m = noting();
+        listen(&m, 0, "a", None);
+        m.frame_ns.set(crate::limits::MOD_FRAME_FAULT_NS);
+        // (one call more than are kept: the 257th)
+        for n in 0..=LATE_EVENTS as i64 {
+            fire(&m, 0, n);
+        }
+        assert_eq!((m.bind.borrow().late.len(), m.bind.borrow().late_full), (LATE_EVENTS, true));
+        m.frame_begin();
+        late_run(&m);
+        let told = got(&m);
+        assert!(told.starts_with("[\"a0\",\"a1\"") && told.ends_with("\"a255\"]"), "the first ones, no gap: {told}");
+        assert!(!m.bind.borrow().late_full, "said again the next time it fills");
+        m.frame_ns.set(crate::limits::MOD_FRAME_FAULT_NS);
+        fire(&m, 0, 900);
+        m.stop("a test");
+        fire(&m, 0, 901);
+        assert_eq!(m.bind.borrow().late.len(), 1, "a stopped mod keeps no more");
+        m.frame_begin();
+        late_run(&m);
+        assert_eq!(got(&m), told, "and is told none");
+        m.destroy();
+    }
+
+    #[test]
+    fn an_events_subscriptions_are_listed_with_their_filters() {
+        // (two events, then a watched one: its filter required)
+        let ev = |name: &'static str, required: bool| tables::EvDesc {
+            filter: required.then_some(tables::EventFilter { name: "F", parse: None, required }),
+            ..event(name, false)
         };
         let m = runtime_with("globalThis.on = () => {};\n", vec![ev("a", false), ev("b", false), ev("w", true)]);
         let f = m.cx.get(&m.cx.global(), "on").expect("the global");

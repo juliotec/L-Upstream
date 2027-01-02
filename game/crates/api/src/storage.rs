@@ -2241,6 +2241,11 @@ impl Storage {
         self.lock().save_serial
     }
 
+    /// Whether a `storage.save.loaded` is still to be told ([`Self::take_loaded`]): the one before it is out of date.
+    pub(crate) fn loaded_waits(&self) -> bool {
+        self.lock().loaded_pending
+    }
+
     /// The observation that began the working save's playthrough.
     pub(crate) fn playthrough_id(&self) -> u64 {
         self.lock().playthrough_start

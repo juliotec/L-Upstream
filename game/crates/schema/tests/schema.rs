@@ -365,6 +365,13 @@ fn refusals_name_the_place_and_the_reason() {
     repo.edit("game.toml", "[[event]]", "[[event]]\nname = \"tick\"\nsince = \"0.1\"\npermission = \"none\"\nphase = \"acquire\"\norder = 0\npayload = \"Frame\"\ndoc = \"Again.\"\n\n[[event]]");
     assert_eq!(repo.refused(), "phase acquire: two events share an order");
 
+    let repo = Repo::new("refusals-waits");
+    repo.edit("game.toml", "[[event]]", "[[event]]\nscope = \"mod\"\nwaits = true");
+    assert_eq!(
+        repo.refused(),
+        "game.toml [[event]] #1: waits is true or false, and true only with scope \"all\" and no required filter"
+    );
+
     let repo = Repo::new("refusals-file");
     repo.write("stray.toml", "[namespace]\nname = \"stray\"\nsince = \"0.1\"\ndoc = \"x\"\n");
     assert_eq!(repo.refused(), "game/modapi/schema: file(s) not in api.toml's namespaces: stray.toml");

@@ -11,7 +11,7 @@
 //!   `json_args: u32`, `record_args: u32` and `optional_args: u32` (bit i: the script's argument i is a structured
 //!   value, a record, one that may be left out), `call`;
 //! - `EVENTS: &[EventSpec]`, each `path`, `namespace: Option<Namespace>`, `name`, `permission`, `feature`, `handle`,
-//!   `to_mod`, `filter: Option<EventFilter>` (its `record` name and `parse: fn(&Value, &str) -> ApiResult<Value>`,
+//!   `to_mod`, `waits`, `filter: Option<EventFilter>` (its `record` name and `parse: fn(&Value, &str) -> ApiResult<Value>`,
 //!   which checks the filter and makes the record the payload is matched against, field by field of the same name)
 //!   and `filter_required`;
 //! - `FILTERS: &[FilterSpec]`, each `path`, `namespace: Namespace`, `name`, `permission: Permission`, `feature:
@@ -96,6 +96,8 @@ pub(crate) struct EvDesc {
     pub feature: Option<Feature>,
     pub handle: Option<usize>,
     pub to_mod: bool,
+    /// Kept for a listener its mod's spent frame kept from it (`super::late_run`).
+    pub waits: bool,
     pub filter: Option<EventFilter>,
     /// `on()` also takes, first, the mod's own setting ids it is told of (`settings.changed`, `settings.pressed`).
     pub filter_ids: Option<b::IdsOf>,
@@ -225,6 +227,7 @@ fn from_bindings() -> Tables {
             feature: e.feature,
             handle: e.handle.map(handle_index),
             to_mod: e.to_mod,
+            waits: e.waits,
             filter: e.filter.map(|f| EventFilter { name: f.record, parse: Some(f.parse), required: e.filter_required }),
             filter_ids: e.filter_ids,
         })

@@ -110,6 +110,13 @@ pub trait ScriptHost {
     // Each has a default that does nothing, so an engine that has not taken them yet still builds; the services then
     // see no subscriber and no live callback, and their watches stay off.
 
+    /// The events that wait (`EventSpec::waits`) told to the listeners their mod's spent frame kept from them, mod by
+    /// mod in load order, each mod's in the order they happened: after the save's moments of the frame, before anything
+    /// else of it. What another playthrough's data makes of one is [`Services::late_event`]'s.
+    fn fire_late(&mut self, main: &MainThread, services: &mut Services) {
+        let _ = (main, services);
+    }
+
     /// An event of one handle (an `Action`'s `pressed`): only that handle's subscribers, mod by mod in load order.
     fn fire_handle(&mut self, main: &MainThread, services: &mut Services, event: u16, handle: Handle, payload: &Value) {
         let _ = (main, services, event, handle, payload);
@@ -260,7 +267,8 @@ pub trait ScriptHost {
     }
 
     /// A promise of `id`'s settled now (a `Value::Json` parsed in its runtime, `Value::Bytes` made a `Uint8Array`),
-    /// its reactions run under the callback budget. `false`: `id` is not running.
+    /// its reactions run under the callback budget. Its continuation is not run in a frame the mod has spent, and the
+    /// promise is taken: ask [`Self::caller_left_ns`] first. `false`: `id` is not running.
     fn settle_now(
         &mut self,
         main: &MainThread,

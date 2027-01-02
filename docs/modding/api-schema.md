@@ -344,6 +344,11 @@ scope = "mod"                      # fired to one mod by the game (an Outgoing e
 - **`ts`** writes a function's TypeScript signature by hand (generics over a mod's own types: `ModSettings`); a
   param's `ts` its type. The bindings and the checks keep the schema's types.
 - **`scope = "mod"`** on an event: the game fires it to one mod (`ScriptHost::fire` with the mod as `to`), for what is the mod's own (its settings, its permissions, its reload).
+- **`waits = true`** on an event: a mod whose frame's 50 ms are spent hears it at its next frame with time left
+  (`ScriptHost::fire_late`), where any other event is lost to it. For an event that happens once, that no read gives
+  again and whose payload stands on its own: no handle, nothing said of the frame it was fired in. What a save loaded in between
+  makes of it is `Services::late_event`'s, which gets its case with the event. `game.eventStarted`, `eventEnded` and
+  `flowStep` say what plays in their frame, so they do not have it. Not with `scope = "mod"` or `filter_required = true`.
 - A **permission's `host`** key names where it is checked when no function of the schema needs it: the UI's
   surfaces (`ui.hud`, `ui.window`, `ui.settings`, checked by the reconciler's mount and by the UI's service, `api::services::ui`). A
   JavaScript module's `permissions` (`longshot/net`'s `net:<origin>`, `net:*`, `net.lan`) are its users too: every
@@ -707,7 +712,8 @@ In the game's test mode, a mod's test runner starts or ends next ([testing.md](t
 `Services::frame`:
 
 5. The frame begins for the engine (`ScriptHost::frame_begin`). A write of Link's life is kept before anything reads
-   it; the game's save moments (the stores and the journal follow them); then the API's Promises settled since
+   it; the game's save moments (the stores and the journal follow them); then the events a mod's spent last frame kept
+   from it (`ScriptHost::fire_late`, [scripting.md](scripting.md#a-frame-whose-50-ms-are-spent)); then the API's Promises settled since
    (`ScriptHost::settle`, `permissions.request`'s among them).
 6. `game.frame` (0), `game.textShown`'s filters, `storage.save.loaded` (1), then the timers due (`time.after`,
    `time.every`, `game.after`).

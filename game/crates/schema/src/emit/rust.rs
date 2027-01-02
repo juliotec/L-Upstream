@@ -1545,6 +1545,7 @@ fn tables(o: &mut String, s: &Schema) {
          /// Checked when a mod subscribes.\n    pub permission: Option<Permission>,\n    pub feature: Option<Feature>,\n    \
          /// The record it carries.\n    pub payload: &'static str,\n    pub since: (u16, u16),\n    \
          /// Fired for one mod at a time (scope \"mod\").\n    pub to_mod: bool,\n    \
+         /// Kept for a listener its mod's spent frame kept from it, and told at the next frame.\n    pub waits: bool,\n    \
          /// An event of each handle of this type.\n    pub handle: Option<HandleType>,\n    \
          /// Its filter: `on()` takes it in place of `SubscribeOptions`.\n    pub filter: Option<EventFilter>,\n    \
          /// `on()` needs the filter, a field of it given: it tells only what it is asked.\n    pub filter_required: bool,\n    \
@@ -1593,7 +1594,7 @@ fn tables(o: &mut String, s: &Schema) {
         let _ = writeln!(
             o,
             "    EventSpec {{ id: EventId::{}, path: {}, namespace: {}, name: {}, phase: Phase::{}, order: {}, thread: Thread::{}, \
-             permission: {}, feature: {}, payload: {}, since: {}, to_mod: {}, handle: {}, filter: {}, filter_required: {}, filter_ids: {} }},",
+             permission: {}, feature: {}, payload: {}, since: {}, to_mod: {}, waits: {}, handle: {}, filter: {}, filter_required: {}, filter_ids: {} }},",
             camel(&e.path),
             lit(&e.path),
             opt(ns),
@@ -1606,6 +1607,7 @@ fn tables(o: &mut String, s: &Schema) {
             lit(&e.payload),
             since(&e.since),
             e.to_mod,
+            e.waits,
             opt(e.handle.as_ref().map(|h| format!("HandleType::{h}"))),
             opt(filter),
             e.filter_required,

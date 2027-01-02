@@ -136,9 +136,11 @@ phase = "acquire"
 order = 29
 payload = "SongPlayed"
 filter = "SongFilter"
+waits = true
 doc = """The ocarina recognised a song: which one, and whether it was heard (sung or played on an instrument, through the \
 game's own microphone option) or played on the note buttons. Told at the first frame after the game recognised it, once \
 for each try at the ocarina, whatever the song then does (a warp the player turns down, a song nothing answers here). \
+A mod whose frame's time is spent is told later: at the start of its next frame with time left, before `frame`. \
 By then the game has gone on with the song: an event flow that must branch on how it was played reads a flag bound to \
 it instead (`content.flag`'s `bind`, docs/modding/game-events.md#songs). A filter keeps a listener to one song, one way \
 of playing, or both: `songPlayed.on(fn, { song: "sunsSong", source: "microphone" })`."""

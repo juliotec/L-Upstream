@@ -279,7 +279,7 @@ pub(crate) fn crossing(v: &Value) -> Result<Json, String> {
     }
 }
 
-/// What the step does with a call or an answer.
+/// What the step does with a call, an answer or a load.
 enum Ran {
     Done,
     Wait(Queued),
@@ -782,10 +782,7 @@ impl Services {
                 let ran = match q {
                     q @ Queued::Call { .. } => self.run_call(main, scripts, q),
                     q @ Queued::Answer { .. } => self.run_answer(main, scripts, q),
-                    Queued::Load { caller, callee, promise } => {
-                        self.run_load(main, scripts, &caller, &callee, promise);
-                        Ran::Done
-                    }
+                    q @ Queued::Load { .. } => self.run_load(main, scripts, q),
                 };
                 if let Ran::Wait(q) = ran {
                     self.together.get_mut().later.push_back(q);
@@ -926,20 +923,18 @@ impl Services {
         Ran::Done
     }
 
-    fn run_load(
-        &mut self,
-        main: &MainThread,
-        scripts: &mut dyn ScriptHost,
-        caller: &ModId,
-        callee: &ModId,
-        promise: u64,
-    ) {
-        if !self.runs(caller) {
-            return;
+    fn run_load(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost, q: Queued) -> Ran {
+        let Queued::Load { caller, callee, promise } = q else { return Ran::Done };
+        if !self.runs(&caller) {
+            return Ran::Done;
         }
-        let names = if self.runs(callee) { self.linked(callee.as_str()).map(|m| m.exports.clone()) } else { None };
+        if scripts.caller_left_ns(&caller) <= 0 {
+            return Ran::Wait(Queued::Load { caller, callee, promise });
+        }
+        let names = if self.runs(&callee) { self.linked(callee.as_str()).map(|m| m.exports.clone()) } else { None };
         let v = names.map_or(Value::Null, |n| Value::List(n.into_iter().map(Value::String).collect()));
-        scripts.settle_now(main, self, caller, promise, Ok(v));
+        scripts.settle_now(main, self, &caller, promise, Ok(v));
+        Ran::Done
     }
 
     /// A mod stopped: what is queued of it dropped (its charges with it), calls to it and answers it owed answered

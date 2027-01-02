@@ -830,7 +830,8 @@ showBadge();
 `fetch` and calls to another mod). The game settles them at a
 serial point, in the acquire phase before `frame`, and runs what waits on each (`then`, the rest of an `async` function
 after its `await`) at once, under that frame's budget for the mod, as any listener; at most 64 settlements (or 2 ms of
-them) a frame, all mods together, the rest at the next frame in their order. So the code after an `await` runs on
+them) a frame, all mods together, the rest at the next frame in their order. The answers of the network, of `load()` and
+of another mod come after `update` instead, outside that count. So the code after an `await` runs on
 the main thread, at a serial point, as the rest of your code does: nothing changes under it but what the game does
 between frames. A Promise of a mod that stops is never settled. Each such Promise carries its `call` number (`p.call`),
 the game's number of that call, which a log line or a later answer can name. What `state.write` allows, and refuses, is in [Writes](writes.md).
@@ -1658,7 +1659,7 @@ or not ([hot reload](dev.md)); a script mod's switch in the Mods tab applies at 
 | Long searches and sorts | Built-ins whose own loops grow with the square of their input are done in steps the interrupt sees past a size, with the same answers: a string's `indexOf`, `lastIndexOf`, `includes`, `split`, `replace` and `replaceAll` once the string's length times the needle's passes 2^24, an array's `indexOf`, `lastIndexOf` and `includes` of a string longer than 4,096, an array's default `sort` and `toSorted` (the spec's comparison, as a function), and a typed array's default sort past 65,536 elements. They are slower there than the engine's own, and interrupted at 50 ms like your code |
 | Promise jobs | Run after the callback that queued them, within its 50 ms; what is left when the time is up stays queued for the mod's next callback, and the call counts as a fault |
 | 2 ms of one mod's script in a frame | Warned about in the log, at most every 10 seconds |
-| 50 ms of one mod's script in a frame | A fault: the callback that crosses it is interrupted there, and the mod's listeners after it in that frame are not called. `frame` and `update` come again at the next frame; an event told once (`items.checked`, `items.granted`, `storage.save.loaded`) is not told again. Sustained per-frame overruns past 5 ms/frame (drained by wall time between bursts) log a slowdown warning once per mod instance |
+| 50 ms of one mod's script in a frame | A fault: the callback that crosses it is interrupted there, and the mod's listeners after it in that frame are not called. `frame` and `update` come again at the next frame; five events told once are kept for the next frame with time left, and others told once can be missed ([what is kept](#a-frame-whose-50-ms-are-spent)). Sustained per-frame overruns past 5 ms/frame (drained by wall time between bursts) log a slowdown warning once per mod instance |
 | 4 ms of every mod's script together in a frame | Warned about in the log |
 | 3 faults in a minute | The mod is stopped for the session: its subscriptions end, its interpreter is freed, and the log and the Mods tab say why. A built-in mod (`system/`) starts again by itself 5 s later, rate-limited by a 60 s cooldown between automatic attempts |
 | One call 500 ms past its budget | The mod is stopped at once, as for 3 faults: a built-in or API call that held the game that long, where nothing could interrupt it |
@@ -1685,17 +1686,53 @@ after your callbacks, when your heap grew by half since the last run; its time i
 fault.
 One faulting callback does not stop the others, and does not stop the mod until the third in a minute.
 
-### Timers that waited
+### A frame whose 50 ms are spent
 
-When your mod's 50 ms are spent, its remaining due timers
-(`after`, `every`, `game.after`) are called in the next frame with time left for your mod, in the order they were made,
-an `every` once, however late. That may be more than one frame later. A timer whose callback began and was cut has had
-its call: `after` is over and `every` ends. Other mods' due timers are still called in that same frame. A timer that
-waited can come after a save was loaded, or outside play (a `game.after` counts game time only until it is due).
-So before a timer gives an item or writes to the save, check that it is still the playthrough it began in: keep the
-`playthroughId` of the last `storage.save.loaded` your mod heard, note it when you set the timer and compare it when the
-timer calls (`loaded` comes before the timers of its frame). A `loaded` that itself falls in a spent frame is missed, so
-this check is only as sure as your mod is quick.
+The rest of your mod's listeners and timers are not called in that frame. `update` comes again at the next one, and
+what a read gives (settings, flags, the map, the actors) can be read then: those events are not repeated. The
+remaining due timers wait (below). These five events are **kept for the listeners that had no time left** and told at
+the start of your mod's next frame with time left, before `frame` and before the answers of its Promises, in the order
+they happened:
+
+| Kept | When a save was loaded in between |
+|---|---|
+| `items.granted` | told with `currentSave: false` |
+| `items.checksReset` | told |
+| `items.checked`, `game.songPlayed` | not told: they were the other playthrough's |
+| `storage.save.loaded` | not told: the newer load's own follows |
+
+Other events told once, `eventStarted`, `eventEnded` and `flowStep` among them, can be missed: they say what plays in that
+frame, and are not told later ([game-events.md](game-events.md#event-flows)).
+
+- Each listener is called at most once for an event. The one that was running when the 50 ms ran out began, and is not
+  called again, though it may have done only half its work.
+- One taken off with `off()`, or whose permission was taken back, is not told; one added later hears the next event.
+- At most 256 calls are kept for a mod, one for each listener of each event. The ones after them in that frame are not
+  told, and the log says so. A grant's Promise is not tied to them: its answer can still arrive without its `granted`.
+- An answer of a Promise that finds the frame spent waits too, and comes once, after the kept events. What comes after
+  `update` in any frame comes there in the later one too, and not before its `frame`: another mod's answer, `load()`'s,
+  and all that the network brings (an answer, a socket's messages and its close, what an IPC connection hears), in the
+  order it arrived on each connection. One your mod closes on `longshot/ipc` tells it nothing more, as ever.
+- They end with your mod: a stop, a reload or its switch in the Mods tab drops them.
+
+**A save loaded in between.** The kept events come before the new load's `storage.save.loaded`, and by then
+`storage.save`, the flags and `flags.placements` are the new save's already. So a mod that remembers the slot must not
+write under it, or to `storage.save`, for a `granted` with `currentSave: false`: it is not the save now loaded, also
+when a `granted` of the same `key` follows with `currentSave: true`. What `checksReset` makes you read is the new save's;
+keep it for the `loaded` that follows. A `granted` may name a `pendingPlaythroughId` no `loaded` ever carries, when two
+saves were loaded one right after the other ([items.md](items.md)).
+
+**Timers that waited.** The remaining due timers (`after`, `every`, `game.after`) are called in the next frame with time
+left for your mod, in the order they were made, an `every` once, however late. That may be more than one frame later. A
+timer whose callback began and was cut has had its call: `after` is over and `every` ends. Other mods' due timers are
+still called in that same frame. A timer that waited can come after a save was loaded, or outside play (a `game.after`
+counts game time only until it is due). So before a timer gives an item or writes to the save, check that it is still
+the playthrough it began in: keep the `playthroughId` of the last `storage.save.loaded` your mod heard, note it when you
+set the timer and compare it when the timer calls. The kept events and `loaded` come before the timers of their frame.
+
+This makes a lost event rare. It does not promise that each event arrives: a spent frame is a fault, and three in a
+minute stop your mod. A tracker that must not miss a check reads the placements at its start and at
+`items.checksReset`, and one that counts items reads what Link holds.
 
 ## When the player turns your mod off
 

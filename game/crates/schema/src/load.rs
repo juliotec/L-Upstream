@@ -1316,6 +1316,7 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
                 doc: text(&ew, &e["doc"])?.to_owned(),
                 feature: None,
                 to_mod: false,
+                waits: false,
                 handle: Some(name.clone()),
                 filter: None,
                 filter_fields: Vec::new(),
@@ -1501,7 +1502,7 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
                 &at,
                 ev,
                 &["name", "since", "permission", "phase", "order", "payload", "doc"],
-                &["scope", "filter", "filter_required", "filter_ids"],
+                &["scope", "filter", "filter_required", "filter_ids", "waits"],
             )?;
             let to_mod = match e.get("scope").map(Tv::as_str) {
                 None | Some(Some("all")) => false,
@@ -1601,6 +1602,15 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
                 }
                 Some(_) => return fail(at, "filter_ids is SettingId or ButtonId, on an event with no filter"),
             };
+            // (waits: kept for a listener its mod's spent frame kept from it. One payload for every mod: a filter the
+            // service matches makes one a listener, from what it watches in that frame)
+            let waits = match e.get("waits") {
+                None => false,
+                Some(Tv::Boolean(b)) if !*b || (!to_mod && !filter_required) => *b,
+                Some(_) => {
+                    return fail(at, "waits is true or false, and true only with scope \"all\" and no required filter");
+                }
+            };
             // (the module longshot's own event, `stopping`, is named alone, as its functions are)
             let path = if ns == ROOT_NS { ename.clone() } else { format!("{ns}.{ename}") };
             out.events.push(Event {
@@ -1615,6 +1625,7 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
                 doc: text(&at, &e["doc"])?.to_owned(),
                 feature: Some(path),
                 to_mod,
+                waits,
                 handle: None,
                 filter,
                 filter_fields,

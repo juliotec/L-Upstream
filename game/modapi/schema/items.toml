@@ -207,9 +207,11 @@ permission = "items.read"
 phase = "acquire"
 order = 3
 payload = "ItemCheckedEvent"
+waits = true
 doc = """A place was checked: a chest opened, a piece of heart or a heart container taken, anything whose done state \
 the save keeps by its placement. Seen at the frame's serial point after it happened, once for each place, and not \
-for the places a loaded save already had done."""
+for the places a loaded save already had done. \
+A mod whose frame's time is spent is told later: at the start of its next frame with time left, before `frame`."""
 
 [[event]]
 name = "granted"
@@ -218,9 +220,11 @@ permission = "items.read"
 phase = "acquire"
 order = 4
 payload = "ItemGrantedEvent"
+waits = true
 doc = """An item reached Link's inventory, whatever gave it: a chest, a drop, a shop, a gift, an event, or a mod's \
 `items.grant`. The game adds it on its own threads; the event is delivered at the next serial point, in the order the \
-items were added. A rupee picked up or from a chest is told too; hearts are not (`player.state()` has both)."""
+items were added. A rupee picked up or from a chest is told too; hearts are not (`player.state()` has both). \
+A mod whose frame's time is spent is told later: at the start of its next frame with time left, before `frame`."""
 
 [[event]]
 name = "equipmentConfirmed"
@@ -254,9 +258,11 @@ permission = "items.read"
 phase = "acquire"
 order = 34
 payload = "ItemChecksReset"
+waits = true
 doc = """The watch took a new baseline for placement flags, such as after a save load, a bulk change, or the watch turned
 on again (a check made while it was off is not told).
-Individual placement checks are skipped in that poll. A tracker can refresh its saved placement flags here."""
+Individual placement checks are skipped in that poll. A tracker can refresh its saved placement flags here.
+A mod whose frame's time is spent is told later: at the start of its next frame with time left, before `frame`."""
 
 # Experimental usable-item adapter; content must already supply the native inventory row.
 [[function]]

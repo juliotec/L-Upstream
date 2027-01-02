@@ -253,7 +253,13 @@ pub fn reference(s: &Schema) -> String {
             }
             for e in &n.events {
                 o += &format!("### {}\n\n", local_name(n, &e.name));
-                let to_mod = if e.to_mod { ", fired for each mod on its own" } else { "" };
+                let to_mod = match (e.to_mod, e.waits) {
+                    (true, _) => ", fired for each mod on its own",
+                    (false, true) => {
+                        ", kept for the next frame with time left when the [mod's time is spent](scripting.md#a-frame-whose-50-ms-are-spent)"
+                    }
+                    (false, false) => "",
+                };
                 match &e.filter {
                     Some(filt) if e.filter_required => {
                         o += &format!(
