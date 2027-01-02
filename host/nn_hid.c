@@ -1418,21 +1418,22 @@ static int pause_space_reserved;
 /* (the mouse lent to the game as a Joy-Con 2's pointer: its left and right buttons are that Joy-Con's R and ZR, and no
    control's meanwhile. Once a read) */
 static int mouse_is_pointer;
-/* whether a control's key is down: a key always (kmap_down: not Enter with Alt), a mouse button only with mouse (after
-   mouse_buttons_arm, when it counts) */
+/* whether a key of control i's is down: a key always (kmap_down: not Enter with Alt), a mouse button only with mouse
+   (after mouse_buttons_arm, when it counts) and not the pointer's two; not one the ocarina's notes, an In play control's
+   press or, for another control, the HUD shortcut has */
+static int bound_key_down(int i, int vk, int mouse) {
+    if (vk <= 0) return 0;
+    if (vk == 0x20 && pause_space_reserved) return 0;
+    if (i != HOS_KEY_TOGGLE_HUD &&
+        (row_play_keys[vk] || vk == sampled_key(HOS_KEY_TOGGLE_HUD, 0) || vk == sampled_key(HOS_KEY_TOGGLE_HUD, 1)))
+        return 0;
+    if (i < HOS_SW_N && act_taken_keys[vk]) return 0;   /* (an In play control's press) */
+    const int m = mouse_vk_slot(vk);
+    return m >= 0 ? mouse && mouse_counts[m] && !(mouse_is_pointer && m < 2) : kmap_down(vk, key);
+}
+/* whether a control's key is down */
 static int bound_down(int i, int mouse) {
-    for (int k = 0; k < 2; k++) {
-        const int vk = sampled_key(i, k);
-        if (vk <= 0) continue;
-        if (vk == 0x20 && pause_space_reserved) continue;
-        if (i != HOS_KEY_TOGGLE_HUD &&
-            (row_play_keys[vk] || vk == sampled_key(HOS_KEY_TOGGLE_HUD, 0) || vk == sampled_key(HOS_KEY_TOGGLE_HUD, 1)))
-            continue;
-        if (i < HOS_SW_N && act_taken_keys[vk]) continue;   /* (an In play control's press) */
-        const int m = mouse_vk_slot(vk);
-        if (m >= 0 ? mouse && mouse_counts[m] && !(mouse_is_pointer && m < 2) : kmap_down(vk, key)) return 1;
-    }
-    return 0;
+    return bound_key_down(i, sampled_key(i, 0), mouse) || bound_key_down(i, sampled_key(i, 1), mouse);
 }
 
 static uint64_t flight_input;
@@ -1453,6 +1454,49 @@ static int pad_sprint_down(void) {
         if (p >= 0 && p < HOS_PAD_N && (raw >> p & 1)) down |= SPRINT_PAD | (p == HOS_PAD_LSTICK ? SPRINT_L3 : 0);
     }
     return down;
+}
+
+/* ---- (longshot) Hold and button combos: with a slot that has a rule (binds.ruled), each read's inputs of a set go once
+   through the game's rules (game/crates/binds' press.rs, game_binds_press), and the Switch's buttons and Sprint are down
+   as their slots are there. Timed by the game's clock (hos_game_ticks). The inputs the HUD shortcut, the ocarina's notes
+   or an In play control have are left out, as for every control; while the ocarina waits for a note the bindings with
+   no rule press at once (an input with none, one of the ocarina's own buttons), and an input held as it ends gives on
+   what it gave until let go (press.rs); a read where the Insert menu has the input, or after a read that skipped the
+   set (act_reads), starts again. With no rule none of this runs ---- */
+static uint64_t press_slots[2];   /* (the step's slots down, by set: bit 2 * control + slot) */
+static void press_step(int set, const uint64_t held[4]) {
+    int64_t hos_game_ticks(void);
+    press_slots[set] = game_binds_press(&binds, set, held, hos_game_ticks(), act_reads, row_play_waited,
+                                        hos_input_held());
+}
+/* the Switch's buttons a set's step has down */
+static uint64_t press_buttons(int set) {
+    uint64_t buttons = 0;
+    for (int i = 0; i < HOS_SW_N; i++)
+        if (press_slots[set] >> (2 * i) & 3) buttons |= 1ULL << i;
+    return buttons;
+}
+/* the pads' step (raw: their inputs the game has, 1 << HOS_PAD_*): the Switch's buttons, and Sprint's into sprint */
+static uint64_t press_pads(uint64_t raw, int *sprint) {
+    const uint64_t held[4] = {raw & ~hud_pad_mask() & ~row_play_pads};
+    press_step(HOS_BIND_PAD, held);
+    *sprint = 0;
+    for (int k = 0; k < 2; k++)
+        if (press_slots[HOS_BIND_PAD] >> (2 * HOS_KEY_SPRINT + k) & 1)
+            *sprint |= SPRINT_PAD | (sampled_pad(HOS_KEY_SPRINT, k) == HOS_PAD_LSTICK ? SPRINT_L3 : 0);
+    return press_buttons(HOS_BIND_PAD);
+}
+/* the keys' step (the mouse's buttons as mouse_buttons_arm left them): the Switch's buttons, and Sprint's */
+static uint64_t press_keys(int *sprint) {
+    uint64_t held[4] = {0};
+    for (int i = 0; i < HOS_KEY_N; i++)
+        for (int k = 0; k < 4 && (i < HOS_SW_N || i == HOS_KEY_SPRINT); k++) {   /* (its two keys, then their modifiers) */
+            const int vk = k < 2 ? sampled_key(i, k) : binds.key_with[i][k - 2];
+            if (bound_key_down(i, vk, 1)) held[vk >> 6] |= 1ULL << (vk & 63);
+        }
+    press_step(HOS_BIND_KEY, held);
+    *sprint = (press_slots[HOS_BIND_KEY] >> (2 * HOS_KEY_SPRINT) & 3) ? SPRINT_KEY : 0;
+    return press_buttons(HOS_BIND_KEY);
 }
 
 uint64_t hos_flight_input(void) {
@@ -1650,11 +1694,15 @@ static uint64_t pads_for_game(uint64_t *buttons, int32_t stick[4], int32_t ps[4]
     menu_was = menu;
     if (!menu) {
         const uint64_t left_out = next_after | act_step(0, pad_raw_game & ~(next_after | hud_pad_mask()));
-        pad_word = left_out ? bound_pad_buttons(pad_raw_game & ~left_out) : pb;
+        if (binds.ruled) {   /* (Hold and button combos) */
+            pad_word = press_pads(pad_raw_game & ~left_out, &sprint_now);
+        } else {
+            pad_word = left_out ? bound_pad_buttons(pad_raw_game & ~left_out) : pb;
+            sprint_now = pad_sprint_down();
+        }
         *buttons |= pad_word;
         pads_stick_in(stick, ps);   /* (the axes the pads win: game_pad's; a scripted or
                                        bridge tilt already in stick stays as it is) */
-        sprint_now = pad_sprint_down();
     }
     return pb;
 }
@@ -1771,8 +1819,11 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
     act_step(1, 0);
     pad_word |= pads_touch_buttons();
     *buttons |= pads_touch_buttons();   /* (longshot) the touchpad's Map and Pause, from the pads' reading just above */
-    for (int i = 0; i < HOS_SW_N; i++)
-        if (bound_down(i, 0)) *buttons |= 1ULL << i, rest_word |= 1ULL << i, down |= 1ULL << i;
+    for (int i = 0; i < HOS_SW_N; i++)   /* (with a rule, the keys' buttons come from their step, below) */
+        if (bound_down(i, 0)) {
+            const uint64_t bit = binds.ruled ? 0 : 1ULL << i;
+            *buttons |= bit, rest_word |= bit, down |= 1ULL << i;
+        }
     /* (a button or a key counts as the player's input when it goes down, not at every read while it stays down: held, as
        ZL is for the ocarina's song sheet, it kept the game menus' cursor hidden, which the mouse shows by moving: Longshot
        #1253) */
@@ -1817,7 +1868,9 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
         if (captured < 0) captured = 0, as_stick = 1;
     }
     if (as_stick && !joycon) {
-        captured = mouse_stick(&mouse[2], &mouse[3], (int)((*buttons | *taps | toggles.latched) >> B_L & 1));
+        /* (with a rule the keys' buttons come after this, from their step: its last read's) */
+        const uint64_t keys_later = binds.ruled ? press_buttons(HOS_BIND_KEY) : 0;
+        captured = mouse_stick(&mouse[2], &mouse[3], (int)((*buttons | *taps | toggles.latched | keys_later) >> B_L & 1));
         if (deck_builtin_input) mouse[2] = mouse[3] = 0;   /* (taken for the pointer's sake, never the camera's) */
         int hos_mouse_item_choice(void);
         if (hos_mouse_item_choice()) mouse[2] = mouse[3] = 0;   /* (the item carousel: the motion steps it, never holds the stick) */
@@ -1841,7 +1894,12 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
         mouse_buttons_arm_screen(captured && !deck_builtin_input, menu_mouse, screen, screen_down, hos_input_held());
     else mouse_buttons_arm(captured && !deck_builtin_input, menu_mouse);
     hud_shortcut(!hos_input_held(), 1);   /* (as for the other controls: the held presses decide, mouse_counts) */
-    for (int i = 0; i < HOS_SW_N; i++)   /* (captured or not: a press held as the capture ended still counts) */
+    int sprint_key = bound_down(HOS_KEY_SPRINT, 1) ? SPRINT_KEY : 0;
+    if (binds.ruled) {   /* (Hold and button combos) */
+        const uint64_t keyed = press_keys(&sprint_key);
+        *buttons |= keyed, rest_word |= keyed;
+    }
+    for (int i = 0; i < HOS_SW_N && !binds.ruled; i++)   /* (captured or not: a press held as the capture ended still counts) */
         if (bound_down(i, 1)) *buttons |= 1ULL << i, rest_word |= 1ULL << i;
     for (int m = 0; m < 2 && mouse_is_pointer; m++)
         if (mouse_counts[m]) *buttons |= 1ULL << (m ? B_ZR : B_R), rest_word |= 1ULL << (m ? B_ZR : B_R);
@@ -1851,7 +1909,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
     item_row_live = !hos_input_held() && hos_mouse_item_choice();
     int hos_mouse_captured_now(void);   /* display.c: now, not at mouse_stick's last tick: Esc lets it go between two */
     item_mouse_live = as_stick && captured && hos_mouse_captured_now() && !deck_builtin_input && !hos_pointer_held();
-    if (bound_down(HOS_KEY_SPRINT, 1)) sprint_now |= SPRINT_KEY, player_used();
+    if (sprint_key) sprint_now |= SPRINT_KEY, player_used();
     /* (the left stick's and the camera's keys: WASD and the arrows or IJKL by default; the movement keys tilt the stick
        less while Link walks: game_walk_read) */
     const int walk = game_walk_read(bound_down(HOS_KEY_WALK, 1), !hos_input_held());

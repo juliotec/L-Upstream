@@ -127,6 +127,10 @@ void hos_gameplay_hud_toggle(void) {}
 static int sprint_now;
 enum { SPRINT_KEY = 1, SPRINT_PAD = 2 };
 static int pad_sprint_down(void) { return 0; }
+/* (Hold and button combos: no rule here; the host's part is host/tests/input/bound_keys.c's) */
+static uint64_t press_pads(uint64_t raw, int *sprint) { (void)raw, (void)sprint; return 0; }
+static uint64_t press_keys(int *sprint) { (void)sprint; return 0; }
+static uint64_t press_buttons(int set) { (void)set; return 0; }
 static int sprint_read(void) { return sprint_now; }
 static int sprint_frame_read(void) { return sprint_frame; }   /* (read_input sets it; npad_states, not cut here, reads it) */
 /* a controller's sticks and the captured mouse as the right stick, as a case sets them */

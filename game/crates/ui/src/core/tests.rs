@@ -15989,3 +15989,150 @@ fn a_field_that_takes_typing_is_typed_into_while_the_controller_moves() {
     u.tick(&Input { nav: navb::BACK, ..Input::default() });
     assert!(u.core.take_events().iter().any(|e| e.node == 1 && e.kind == Ev::Close));
 }
+
+// ---- Hold and button combos: a combo Keybind (`combo`), the first input held, then a second pressed with it ----
+
+/// The events of node `node` of one kind, their payloads.
+fn events_of(u: &mut Ui, node: u32, kind: Ev) -> Vec<Payload> {
+    u.core.take_events().into_iter().filter(|e| e.node == node && e.kind == kind).map(|e| e.payload).collect()
+}
+
+/// A window with two combo Keybinds of a game control, one over the other: a pad one (node 2) and a key one (node 3).
+fn combo_keybinds() -> Ui {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}], ["style", 91, {"size": {"width": 540, "height": 60}}],
+        ["create", 2, "Keybind", {"style": 91, "onChange": true, "onHeld": true, "pad": "one", "combo": true}],
+        ["create", 3, "Keybind", {"style": 91, "onChange": true, "onHeld": true, "combo": true}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    u
+}
+
+#[test]
+fn a_combo_pad_keybind_locks_in_at_the_second_button_and_the_menu_ignores_both_until_let_go() {
+    // (the controller's own inputs, HOS_PAD_*: the game's A on the right one, L and R the shoulders, the D-pad's down)
+    const A: u32 = 1 << 1;
+    const L: u32 = 1 << 9;
+    const DOWN: u32 = 1 << 12;
+    let mut u = combo_keybinds();
+    let pad = |pad: u32, nav: u32| Input { pad, nav, flags: flag::PAD, ..Input::default() };
+    let listens = |u: &mut Ui| u.core.output().flags & out::LISTENS != 0;
+    u.tick(&pad(A, navb::CONFIRM));
+    u.tick(&pad(0, 0));
+    assert!(listens(&mut u), "A on it: it waits for a button");
+    u.core.take_events();
+    u.tick(&pad(L, 0));
+    assert_eq!(events_of(&mut u, 2, Ev::Held), [Payload::Text("l".into())], "expected L shown as held first");
+    assert!(listens(&mut u), "L held alone: it still waits for a second button");
+    u.tick(&pad(L | DOWN, navb::DOWN));
+    let changes = events_of(&mut u, 2, Ev::Change);
+    assert_eq!(changes, [Payload::Text("l+dpadDown".into())], "expected the combo at the second press, L first");
+    assert!(!listens(&mut u), "the second press locked it in: it waits no more");
+    // (both still held, the D-pad's down a move of the menu's: nothing moves until both are let go)
+    let at = u.core.focused().1;
+    u.tick(&pad(L | DOWN, navb::DOWN));
+    u.tick(&pad(DOWN, navb::DOWN));
+    assert_eq!(u.core.focused().1, at, "expected the focus to stay while the combo's buttons are held");
+    u.tick(&pad(0, 0));
+    u.tick(&pad(DOWN, navb::DOWN));
+    assert_ne!(u.core.focused().1, at, "both let go: the D-pad moves the menu again");
+}
+
+#[test]
+fn a_combo_pad_keybind_given_one_button_let_go_alone_takes_it_alone() {
+    const A: u32 = 1 << 1;
+    const L: u32 = 1 << 9;
+    const R: u32 = 1 << 10;
+    let mut u = combo_keybinds();
+    let pad = |pad: u32, nav: u32| Input { pad, nav, flags: flag::PAD, ..Input::default() };
+    u.tick(&pad(A, navb::CONFIRM));
+    u.tick(&pad(0, 0));
+    u.core.take_events();
+    u.tick(&pad(L, 0));
+    u.tick(&pad(0, 0));
+    let mut heard = u.core.take_events();
+    heard.retain(|e| e.node == 2 && matches!(e.kind, Ev::Held | Ev::Change));
+    let heard: Vec<(Ev, Payload)> = heard.into_iter().map(|e| (e.kind, e.payload)).collect();
+    assert_eq!(
+        heard,
+        [
+            (Ev::Held, Payload::Text("l".into())),
+            (Ev::Held, Payload::Text(String::new())),
+            (Ev::Change, Payload::Text("l".into()))
+        ],
+        "expected L held, then none held, then L alone as its value"
+    );
+    // (let go of the first as the second goes down, in one present: the first alone, the second no part of it)
+    u.tick(&pad(A, navb::CONFIRM));
+    u.tick(&pad(0, 0));
+    u.core.take_events();
+    u.tick(&pad(L, 0));
+    u.tick(&pad(R, 0));
+    assert_eq!(events_of(&mut u, 2, Ev::Change), [Payload::Text("l".into())], "expected L alone: it was let go first");
+}
+
+#[test]
+fn a_combo_key_keybind_takes_a_key_held_then_a_second_and_asks_for_the_keys_held() {
+    const CTRL: u16 = 0x11;
+    const R: u16 = 0x52;
+    let held = |keys: &[u16]| {
+        let mut down = [0u64; 4];
+        for &k in keys {
+            down[usize::from(k >> 6)] |= 1 << (k & 63);
+        }
+        down
+    };
+    let mut u = combo_keybinds();
+    let key_flags = |u: &mut Ui| u.core.output().flags & (out::LISTENS | out::KEYS_HELD);
+    // (to the key Keybind, then Enter on it)
+    u.tick(&Input { nav: navb::DOWN, ..Input::default() });
+    u.tick(&Input { nav: navb::CONFIRM, ..Input::default() });
+    assert_eq!(key_flags(&mut u), out::LISTENS | out::KEYS_HELD, "listening for a combo: the keys held are asked for");
+    u.core.take_events();
+    u.tick(&Input { keys: vec![CTRL], keys_down: held(&[CTRL]), ..Input::default() });
+    assert_eq!(events_of(&mut u, 3, Ev::Held), [Payload::Text("Ctrl".into())], "expected Ctrl shown as held first");
+    u.tick(&Input { keys: vec![R], keys_down: held(&[CTRL, R]), ..Input::default() });
+    assert_eq!(events_of(&mut u, 3, Ev::Change), [Payload::Text("Ctrl+R".into())], "expected Ctrl held, then R");
+    assert_eq!(key_flags(&mut u), out::KEYS_HELD, "set; its keys still asked for while they are down");
+    u.tick(&Input { keys_down: held(&[]), ..Input::default() });
+    assert_eq!(key_flags(&mut u), 0, "both let go: nothing more is asked");
+    // (Ctrl let go alone: Ctrl alone)
+    u.tick(&Input { nav: navb::CONFIRM, ..Input::default() });
+    u.core.take_events();
+    u.tick(&Input { keys: vec![CTRL], keys_down: held(&[CTRL]), ..Input::default() });
+    u.tick(&Input { keys_down: held(&[]), ..Input::default() });
+    assert_eq!(events_of(&mut u, 3, Ev::Change), [Payload::Text("Ctrl".into())], "expected Ctrl alone");
+    // (Ctrl let go and R pressed between two ticks: they were never held together, so Ctrl alone, and R kept from the menu)
+    u.tick(&Input { nav: navb::CONFIRM, ..Input::default() });
+    u.core.take_events();
+    u.tick(&Input { keys: vec![CTRL], keys_down: held(&[CTRL]), ..Input::default() });
+    u.tick(&Input { keys: vec![R], keys_down: held(&[R]), ..Input::default() });
+    assert_eq!(events_of(&mut u, 3, Ev::Change), [Payload::Text("Ctrl".into())], "expected Ctrl alone, not Ctrl+R");
+    assert_eq!(key_flags(&mut u), out::KEYS_HELD, "R is down: still asked for");
+    u.tick(&Input { keys_down: held(&[]), ..Input::default() });
+    assert_eq!(key_flags(&mut u), 0, "R let go: nothing more is asked");
+}
+
+#[test]
+fn a_keybind_without_combo_takes_one_input_as_before() {
+    // (a game control's pad Keybind of one input: L then R held together is L, its first; a key Keybind takes Ctrl at once)
+    const A: u32 = 1 << 1;
+    const L: u32 = 1 << 9;
+    const R: u32 = 1 << 10;
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}], ["style", 91, {"size": {"width": 540, "height": 60}}],
+        ["create", 2, "Keybind", {"style": 91, "onChange": true, "onHeld": true, "pad": "one"}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    let pad = |pad: u32, nav: u32| Input { pad, nav, flags: flag::PAD, ..Input::default() };
+    u.tick(&pad(A, navb::CONFIRM));
+    u.tick(&pad(0, 0));
+    u.core.take_events();
+    u.tick(&pad(L, 0));
+    u.tick(&pad(L | R, 0));
+    u.tick(&pad(0, 0));
+    let heard = u.core.take_events();
+    assert!(!heard.iter().any(|e| e.kind == Ev::Held), "no combo: nothing held is said");
+    let changes: Vec<Payload> = heard.into_iter().filter(|e| e.kind == Ev::Change).map(|e| e.payload).collect();
+    assert_eq!(changes, [Payload::Text("l".into())], "expected L, its first input, as before");
+}

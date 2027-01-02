@@ -642,6 +642,13 @@ pub struct Core {
     /// Since when (the host's clock, ns) a pad Keybind has listened with nothing pressed: [`PAD_LISTEN_NS`] of it
     /// stops it.
     chord_quiet_since: Option<i64>,
+    /// A combo key Keybind listening: the key held first (its virtual-key code), 0 none yet ([`Core::listen_key`]).
+    key_first: u16,
+    /// A button combo just recorded: the controller's two inputs, which do nothing in the menu until let go (a D-pad
+    /// held there would move on, a held B go back).
+    pad_mute: u32,
+    /// Likewise a key combo's two keys (0 none).
+    key_mute: [u16; 2],
     /// The themes there are and the player's place in them.
     themes: Arc<[Theme]>,
     chosen: i32,
@@ -1016,6 +1023,9 @@ impl Core {
             pad_held: 0,
             chord: [0; 2],
             chord_quiet_since: None,
+            key_first: 0,
+            pad_mute: 0,
+            key_mute: [0; 2],
             themes: Theme::built_in().into(),
             chosen: 0,
             language: String::new(),
@@ -1167,6 +1177,13 @@ impl Core {
 
     /// The Keybind waiting for a key (none: none): its look and the one before's laid out again.
     fn set_listening(&mut self, k: Option<Key>) {
+        // (a combo Keybind that stops with an input held first, however it stops: none held any more)
+        if let Some(was) = self.widgets.listening
+            && (self.key_first != 0 || self.chord[0] != 0)
+            && self.listening_node().is_some_and(|n| n.props.combo)
+        {
+            self.post_if(was, want::HELD, Ev::Held, Payload::Text(String::new()));
+        }
         for was in [self.widgets.listening, k].into_iter().flatten() {
             self.restyle_root_of(was);
         }
@@ -1174,6 +1191,7 @@ impl Core {
         // (a pad Keybind's chord starts empty; the inputs held now, the A that started it, wait to be let go)
         self.chord = [0, self.pad_held];
         self.chord_quiet_since = None;
+        self.key_first = 0;
     }
 
     fn dirty_root_of(&mut self, k: Key) {
@@ -2176,6 +2194,13 @@ impl Core {
         }
         self.pad = input.has(flag::PAD);
         self.pad_held = input.pad;
+        // (a button combo's inputs, kept from the menu until let go)
+        self.pad_mute &= input.pad;
+        for m in &mut self.key_mute {
+            if *m != 0 && input.keys_down[usize::from(*m >> 6)] >> (*m & 63) & 1 == 0 {
+                *m = 0;
+            }
+        }
         // (a field disabled while typed into, as a SettingRow's row locking: the edit ends, so the keys type no more
         //  into it and it shows its value again)
         if self.editor.as_ref().is_some_and(|(k, _, _)| !self.node_enabled(*k)) {
@@ -4211,6 +4236,11 @@ impl Core {
                 let player = self.listening_node().map_or(0, |n| n.props.player);
                 f |= out::LISTENS_PAD | u32::from(player) << out::LISTENS_PLAYER_SHIFT;
             }
+        }
+        // (a key Keybind recording a combo, or a key combo's keys still down: the keys held, asked of the host)
+        let combo_keys = self.listening_node().is_some_and(|n| n.props.combo && !n.props.pad);
+        if combo_keys || self.key_mute != [0; 2] {
+            f |= out::KEYS_HELD;
         }
         #[allow(clippy::float_cmp)]
         if self.widgets.popup.is_some_and(|pp| pp.moving()) {
@@ -6315,6 +6345,11 @@ impl Core {
             }
             return;
         }
+        // (a button combo just recorded: its inputs held do nothing in the menu until let go, so a D-pad held there does
+        //  not move on and a held B does not go back)
+        if (self.pad_mute != 0 && self.pad) || self.key_mute.iter().any(|m| *m != 0 && inp.keys.contains(m)) {
+            return;
+        }
         if let Some(k) = self.typing_field(w) {
             self.type_beside_focus(w, k, inp);
             return;
@@ -7085,6 +7120,12 @@ impl Core {
             self.dirty_root_of(k);
             return;
         }
+        if self.listening_node().is_some_and(|n| n.props.combo)
+            && (self.key_first != 0 || !inp.keys.contains(&vk::DELETE))
+        {
+            self.listen_combo_key(k, inp);
+            return;
+        }
         let first =
             inp.keys.iter().copied().filter(|v| *v != vk::ESCAPE).find(|v| *v == vk::DELETE || key_name(*v).is_some());
         if let Some(name) = first.and_then(|v| if v == vk::DELETE { Some(String::new()) } else { key_name(v) }) {
@@ -7092,6 +7133,99 @@ impl Core {
             self.post_if(k, want::CHANGE, Ev::Change, Payload::Text(name));
             self.dirty_root_of(k);
         }
+    }
+
+    /// A combo key Keybind waiting (`k`): the first key pressed is held ([`Ev::Held`], its shown name), and a second pressed
+    /// while it is held makes the combo at once (`first+second`, the first its modifier), both kept from the menu until
+    /// let go; the first let go alone is the key alone. Whether it is held the host says ([`Input::keys_down`], asked by
+    /// [`out::KEYS_HELD`]).
+    fn listen_combo_key(&mut self, k: Key, inp: &Input) {
+        let down = |v: u16| inp.keys_down[usize::from(v >> 6)] >> (v & 63) & 1 != 0;
+        let first = self.key_first;
+        let mut pressed = inp
+            .keys
+            .iter()
+            .copied()
+            .filter(|v| *v != vk::ESCAPE && *v != vk::DELETE && *v != first && key_name(*v).is_some());
+        let first = if first == 0 {
+            let Some(f) = pressed.next() else { return };
+            self.key_first = f;
+            // (as the player reads it: "Left Ctrl", as the Controls grid shows a key)
+            let shown = key_names::shown(f).or_else(|| key_name(f)).unwrap_or_default();
+            self.post_if(k, want::HELD, Ev::Held, Payload::Text(shown));
+            self.dirty_root_of(k);
+            f
+        } else {
+            first
+        };
+        let name = |v: u16| key_name(v).unwrap_or_default();
+        let second = pressed.next();
+        // (the first let go, a second pressed in the same tick or not: the first alone, as a pad's)
+        let value = if !down(first) {
+            self.key_mute = [second.unwrap_or(0), 0];
+            name(first)
+        } else if let Some(second) = second {
+            self.key_mute = [first, second];
+            format!("{}+{}", name(first), name(second))
+        } else {
+            return;
+        };
+        self.set_listening(None);
+        self.post_if(k, want::CHANGE, Ev::Change, Payload::Text(value));
+        self.dirty_root_of(k);
+    }
+
+    /// A combo pad Keybind waiting (`k`): the first input pressed is held ([`Ev::Held`], its place's name), and a second
+    /// pressed while it is held makes the combo at once (`first+second`, the first its modifier), both kept from the menu
+    /// until let go; the first let go alone is that input alone. One held as it began (the A that started it) only once
+    /// let go and pressed again, as [`Core::listen_pad`]'s.
+    fn listen_combo_pad(&mut self, k: Key, inp: &Input, inputs: u32) -> bool {
+        let name = |bit: u32| binds::chord::name_of(bit, [0; 4], inputs);
+        let mut quiet = true;
+        for pad in inp.pad_trail.iter().chain([inp.pad]) {
+            let pad = pad & inputs;
+            let [first, held_before] = self.chord;
+            let held_before = held_before & pad;
+            let fresh = pad & !held_before & !first;
+            quiet &= pad == 0;
+            if first == 0 {
+                if fresh == 0 {
+                    self.chord = [0, held_before];
+                    continue;
+                }
+                let first = fresh.isolate_lowest_one();
+                self.chord = [first, held_before];
+                self.post_if(k, want::HELD, Ev::Held, Payload::Text(name(first)));
+                self.dirty_root_of(k);
+                let second = fresh & !first;
+                if second != 0 {
+                    self.end_combo_pad(k, name(first) + "+" + &name(second.isolate_lowest_one()), first | second);
+                    return true;
+                }
+                continue;
+            }
+            // (the first let go, a second pressed in the same present or not: the first alone, and what is held now kept
+            //  from the menu until let go)
+            if pad & first == 0 {
+                self.end_combo_pad(k, name(first), pad);
+                return true;
+            }
+            if fresh != 0 {
+                let second = fresh.isolate_lowest_one();
+                self.end_combo_pad(k, name(first) + "+" + &name(second), first | second);
+                return true;
+            }
+            self.chord = [first, held_before];
+        }
+        quiet
+    }
+
+    /// A combo pad Keybind's value given (`muted`: the combo's inputs, kept from the menu until let go).
+    fn end_combo_pad(&mut self, k: Key, value: String, muted: u32) {
+        self.set_listening(None);
+        self.pad_mute = muted;
+        self.post_if(k, want::CHANGE, Ev::Change, Payload::Text(value));
+        self.dirty_root_of(k);
     }
 
     /// A pad Keybind waiting (`k`) takes a controller input or a chord of them ([`Input::pad`], the buttons themselves):
@@ -7118,7 +7252,31 @@ impl Core {
         let inputs = if ways { binds::chord::NOTE_INPUTS } else { binds::chord::INPUTS };
         let faces = if one { [0; 4] } else { inp.pad_faces.unwrap_or(binds::chord::NINTENDO_FACES) };
         // (each present merged since the last tick in its order, then this one's: the chord ends at the first that let
-        // every input it took go)
+        // every input it took go; a combo Keybind's at the second pressed, or the first let go alone)
+        let quiet = if one && self.listening_node().is_some_and(|n| n.props.combo) {
+            self.listen_combo_pad(k, inp, inputs)
+        } else {
+            self.listen_chord(k, inp, inputs, faces, one)
+        };
+        if self.widgets.listening != Some(k) {
+            return;
+        }
+        // (nothing pressed since it began, and nothing held, the A that started it too: after a while, it stops with no
+        // change)
+        if !quiet || inp.now_ns == 0 {
+            self.chord_quiet_since = None;
+            return;
+        }
+        let since = *self.chord_quiet_since.get_or_insert(inp.now_ns);
+        if inp.now_ns - since >= PAD_LISTEN_NS {
+            self.set_listening(None);
+            self.dirty_root_of(k);
+        }
+    }
+
+    /// A pad Keybind's chord (or, `one`, its one input) from the presents since the last tick: given once every input it
+    /// took is let go. Whether no input was down at all (the A that started it too).
+    fn listen_chord(&mut self, k: Key, inp: &Input, inputs: u32, faces: binds::chord::Faces, one: bool) -> bool {
         let mut quiet = true;
         for pad in inp.pad_trail.iter().chain([inp.pad]) {
             let pad = pad & inputs;
@@ -7137,20 +7295,10 @@ impl Core {
                 self.set_listening(None);
                 self.post_if(k, want::CHANGE, Ev::Change, Payload::Text(binds::chord::name_of(got, faces, inputs)));
                 self.dirty_root_of(k);
-                return;
+                return true;
             }
         }
-        // (nothing pressed since it began, and nothing held, the A that started it too: after a while, it stops with no
-        // change)
-        if !quiet || inp.now_ns == 0 {
-            self.chord_quiet_since = None;
-            return;
-        }
-        let since = *self.chord_quiet_since.get_or_insert(inp.now_ns);
-        if inp.now_ns - since >= PAD_LISTEN_NS {
-            self.set_listening(None);
-            self.dirty_root_of(k);
-        }
+        quiet
     }
 
     /// The Keybind listening's node, if one listens.
@@ -8107,6 +8255,7 @@ impl Core {
                 ("banner", p.banner),
                 ("focusEnter", p.focus_enter),
                 ("ways", p.ways),
+                ("combo", p.combo),
             ] {
                 if on {
                     props.insert(k.into(), true.into());

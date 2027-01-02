@@ -785,6 +785,19 @@ unsafe extern "C" {
     pub fn game_binding_is_default(button: c_int) -> c_int;
     /// One control's inputs back to its defaults.
     pub fn game_binding_reset(button: c_int);
+    /// A control's slot's rule (Hold and button combos): `set` 0 the gamepad's, 1 the keys'; `with` the modifier (-1
+    /// none for the gamepad, 0 for the keys), `long` 1 Hold. Player 1's alone: the host steps the rules for player 1's
+    /// inputs, and another player's controls (`GamePlayerControls`) carry none. Any thread.
+    /// # Safety
+    /// `with` and `long` are null or writable.
+    pub fn game_binding_rule(set: c_int, button: c_int, slot: c_int, with: *mut c_int, long_: *mut c_int);
+    /// A slot's input and rule set together as a rebind asks first (`binds::Table::rebind_combo`): `code` the input (-1 or
+    /// 0 none: the rule waits for one), `with` the modifier held first (-1 or 0 none), `long` 1 Hold, `approved` as
+    /// `game_rebind_control`'s. 1 when it changed, `conflicts` the controls with the same binding. Player 1's alone
+    /// (`game_binding_rule`): another player's is refused.
+    /// # Safety
+    /// `conflicts` is null or writable.
+    pub fn game_rebind_rule(set: c_int, button: c_int, slot: c_int, code: c_int, with: c_int, long_: c_int, approved: u64, conflicts: *mut u64) -> c_int;
 }
 
 /// The stand-in host's answer to each function above (the feature `fake`): nothing done, 0 or null back. `fake::host`
@@ -1059,4 +1072,6 @@ pub(crate) mod stub {
     pub unsafe extern "C" fn game_rebind_control(_: c_int, _: c_int, _: c_int, _: c_int, _: u64, _: *mut u64) -> c_int { 0 }
     pub unsafe extern "C" fn game_binding_is_default(_: c_int) -> c_int { 0 }
     pub unsafe extern "C" fn game_binding_reset(_: c_int) {}
+    pub unsafe extern "C" fn game_binding_rule(_: c_int, _: c_int, _: c_int, _: *mut c_int, _: *mut c_int) {}
+    pub unsafe extern "C" fn game_rebind_rule(_: c_int, _: c_int, _: c_int, _: c_int, _: c_int, _: c_int, _: u64, _: *mut u64) -> c_int { 0 }
 }

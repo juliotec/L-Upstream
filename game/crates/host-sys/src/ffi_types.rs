@@ -206,6 +206,14 @@ pub struct GameBinds {
     pub pad: [[i8; 2]; 38],
     /// Its keys (Windows key codes, 0 none).
     pub key: [[u8; 2]; 38],
+    /// Each slot's modifier, the gamepad's: an input held first, -1 none (Hold and button combos).
+    pub pad_with: [[i8; 2]; 38],
+    /// The keys': a key held first, 0 none.
+    pub key_with: [[u8; 2]; 38],
+    /// Each control's Hold slots: bits 0 and 1 the gamepad's, 2 and 3 the keys'.
+    pub long: [u8; 38],
+    /// 1 when any slot has a modifier or Hold.
+    pub ruled: u8,
     /// Moves on when Sprint's control is reset.
     pub sprint_resets: u32,
     /// The Sprint row: 1 on.
@@ -213,4 +221,5 @@ pub struct GameBinds {
     /// Sprint's Toggle: 1 on.
     pub sprint_toggle: u8,
 }
-const _: () = assert!(size_of::<GameBinds>() == 160);
+// (`game_binds_read` writes a whole one: longshot-game's binds.rs holds this copy to its own, field by field)
+const _: () = assert!(size_of::<GameBinds>() == 352);

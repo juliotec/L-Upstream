@@ -75,6 +75,10 @@ const s = styles({
   sectionValue: { color: "$muted", fontSize: "$text.small", flexShrink: 1, minSize: { width: 0 }, margin: { right: "$space.3" } },
   sectionChevron: { color: "$muted", fontSize: "$icon", flexShrink: 0, transition: { rotate: { duration: 0.18, easing: "ease-out" } } },
   sectionChevronShut: { rotate: -90 },
+  // (its title row's column headings (`heads`, BindingHeads): over the whole row, laid out as its rows are)
+  sectionHeads: {
+    position: "absolute", inset: { left: 0, right: 0, top: 0, bottom: 0 }, flexDirection: "row", alignItems: "center",
+  },
   // (its rows: down, at their own height inside the part that eases open and shut)
   sectionRows: { flexDirection: "column", gap: "$space.1", flexShrink: 0 },
   // (a page: the room it is given whole, down; its body as tall as the room left and no taller, so it scrolls)
@@ -210,16 +214,50 @@ const s = styles({
   helpMuted: { color: "$muted", fontSize: "$text.small" },
   // (a multiline TextInput: three rows tall)
   wellTall: { ...WELL, minSize: { width: 0, height: 180 } },
-  // (a Keybind: its key's name bold in the middle; while it waits for a key (selected), "Press a key" in the accent)
-  keybind: { ...WELL, justifyContent: "center" },
+  // (a Keybind: its key's name bold in the middle; while it waits for a key (selected), "Press a key" in the accent;
+  //  a name too long for its line goes on to the next, after a combo's "+" first (KeybindFace), never past its edge;
+  //  its parts with no gap: each but the last ends in its own space)
+  keybind: {
+    ...WELL, justifyContent: "center", flexWrap: "wrap", alignContent: "center",
+    padding: { left: "$space.1", right: "$space.1" },
+  },
   // (a BindingRow's two Keybinds: halves of its control's room, each giving way to the label; its … the size it is)
   bindCells: { flexDirection: "row", alignItems: "center", gap: "$space.2" },
-  bindCell: { flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
+  bindCell: { flexGrow: 1, flexShrink: 1, minSize: { width: 0 }, overflow: "clip" },
   bindMore: { flexShrink: 0 },
-  keyName: { fontWeight: "bold", textWrapMode: "noWrap", selected: { display: "none" } },
+  // (a BindingRow with `fit` in a narrow line (FIT_ROOM): its text the small size, its label on as many lines as it
+  //  needs; its … no wider than its mark; where it has boxes (`wide`), its boxes and cells more of the line, the
+  //  keyboard's cell four ninths of the cells' room and the controller's (whose combos are longer) the rest)
+  bindFit: { fontSize: "$text.small" },
+  bindKeyFit: { flexGrow: 4, flexBasis: 0 },
+  bindPadFit: { flexGrow: 5, flexBasis: 0 },
+  bindMoreFit: { padding: { left: "$space.2", right: "$space.2" } },
+  // (BindingHeads: a row's room and gaps with no fill or edge; a heading centred over each cell, on one line, past the
+  //  cell's sides where it is longer (into the unseen box before it and the gap after); what stands before a cell, or
+  //  its …, there unseen, so each heading's room is its cell's)
+  bindHeads: { flexGrow: 1, minSize: { height: 0 }, background: "transparent", border: 0 },
+  //  (each from no width, as the rows' cells split their room evenly)
+  bindHeadCell: {
+    flexDirection: "row", flexGrow: 1, flexShrink: 1, flexBasis: 0, minSize: { width: 0 }, justifyContent: "center",
+  },
+  bindHead: {
+    flexShrink: 0, color: "$accent", fontSize: "$text.small", fontWeight: "bold", letterSpacing: 1.5,
+    textWrapMode: "noWrap",
+  },
+  bindGhost: { flexShrink: 0, opacity: 0 },
+  // (each part of its text (KeybindFace's) a line of its own where the line has no room for the next)
+  keyName: {
+    fontWeight: "bold", textAlign: "center", flexShrink: 1, minSize: { width: 0 }, selected: { display: "none" },
+  },
   keyWarn: { color: "$warn" },
   keyWait: {
-    display: "none", fontWeight: "bold", color: "$accent", textWrapMode: "noWrap", selected: { display: "flex" },
+    display: "none", fontWeight: "bold", color: "$accent", textAlign: "center", flexShrink: 1, minSize: { width: 0 },
+    selected: { display: "flex" },
+  },
+  // (a combo Keybind's input held first while it waits: before "Press a button", in the key's own colour)
+  keyHeld: {
+    display: "none", fontWeight: "bold", color: "$inkBright", textAlign: "center", flexShrink: 1, minSize: { width: 0 },
+    selected: { display: "flex" },
   },
   // (a row: its label and its control; in the keys' and the pad's mode the focus lights it whole (focusRow))
   field: {
@@ -238,6 +276,11 @@ const s = styles({
   fieldControl: {
     flexDirection: "column", flexShrink: 0, size: { width: "55%" }, minSize: { width: 280 }, margin: { left: "auto" },
   },
+  // (a binding's line (BindingRow, BindingHeads, `wide`): its boxes and cells need more of the row, its label is short)
+  fieldControlWide: {
+    flexDirection: "column", flexShrink: 0, size: { width: "72%" }, minSize: { width: 280 }, margin: { left: "auto" },
+  },
+  fieldControlWideFit: { size: { width: "80%" } },
   // (a compact control's (a checkbox's, a small button's): as wide as it is, at the row's end, the label taking all
   //  the rest)
   // (smaller than the row: the room after it the row's start has, inside the focus's highlight)
@@ -399,7 +442,7 @@ function Whole(p: { on: () => void }): UiNode {
 /** A heading's rows: its title small in the accent colour, starting where the rows' labels do, then them (`rule`: a
  *  line under the title) */
 export function Section(p: FlexProps & { title: string; rule?: boolean; collapsible?: boolean; id?: string;
-  shut?: boolean; value?: string; valueStyle?: StyleRef; reveal?: boolean }): UiNode {
+  shut?: boolean; value?: string; valueStyle?: StyleRef; reveal?: boolean; heads?: UiNode }): UiNode {
   if (p.collapsible !== false)
     return <ShutSection {...p} />;
   return (
@@ -414,7 +457,7 @@ export function Section(p: FlexProps & { title: string; rule?: boolean; collapsi
 /** A Section the player shuts and opens. Shut, its rows are not there: they cost nothing until it is opened, then they
  *  are drawn whole before they are eased in */
 function ShutSection(p: FlexProps & { title: string; rule?: boolean; id?: string; shut?: boolean; value?: string;
-  valueStyle?: StyleRef; reveal?: boolean }): UiNode {
+  valueStyle?: StyleRef; reveal?: boolean; heads?: UiNode }): UiNode {
   const key = p.id ?? p.title;
   const [shut, setShut] = useState(shutSections.get(key) ?? p.shut === true);
   const [opened] = useState(!shut);                  // (open as it was made: its rows at their own height at once)
@@ -482,6 +525,7 @@ function ShutSection(p: FlexProps & { title: string; rule?: boolean; id?: string
         <Text style={[s.sectionTitle, s.sectionTitleIn]}>{p.title}</Text>
         {p.value ? <Text style={[s.sectionValue, p.valueStyle]} maxLines={1}>{p.value}</Text> : null}
         <Icon name="chevron-down" style={[s.sectionChevron, shut ? s.sectionChevronShut : null]} />
+        {p.heads ? <Box style={s.sectionHeads} inert>{p.heads}</Box> : null}
       </Pressable>
       {p.rule ? <Divider /> : null}
       <Box style={ease} inert={shut || !whole} onLayout={eased}>
@@ -751,16 +795,35 @@ const CHORD_LABELS: Readonly<Record<string, string>> = {
 };
 
 /** A controller chord's text (`ls+rs`, as a keybind setting's `pad` holds it) as the player reads it: `L3 + R3`. A
- *  name it does not know, or a text with no `+` that is no name (a label already), is kept as it is. */
+ *  name it does not know, or a text with no `+` that is no name (a label already, `L2 / LT + Right button`), is kept as
+ *  it is, with no space before or after it (the join's one each side of a "+"). */
 export function chordLabel(text: string): string {
-  return text.split("+").map((n) => CHORD_LABELS[n.trim().toLowerCase()] ?? n).join(" + ");
+  return text.split("+").map((n) => CHORD_LABELS[n.trim().toLowerCase()] ?? n.trim()).join(" + ");
 }
 
-const KeybindFace = memo(function KeybindFace(p: { name: string; pad?: boolean | "one" }): UiNode {
+/** The space after a combo's "+", at the end of its part: a no-break space, which the text keeps at a line's end (an
+ *  ordinary one hangs there and takes no room), so the parts side by side read "Ctrl + E" with the font's own space,
+ *  and the next line starts with none. */
+const PLUS_SPACE = "\u00a0";
+
+/** A binding's text in its parts, each input with the " +" and its space after it (`Ctrl + `, `R`): a cell too narrow
+ *  for the whole goes on to its next line after a "+", not inside a name ("L2 / LT +" over "Right button"). */
+const keyParts = (text: string): string[] => {
+  const parts = text.split(" + ");
+  return parts.map((x, i) => i < parts.length - 1 ? `${x} +${PLUS_SPACE}` : x);
+};
+
+/** A cell's text in its parts (keyParts), each a Text of `style`: side by side, a part on a line of its own where the
+ *  cell has no room for it. */
+const keyTexts = (text: string, style: StyleRef): UiNode =>
+  keyParts(text).map((x, i) => <Text key={`${i}`} style={style}>{x}</Text>);
+
+const KeybindFace = memo(function KeybindFace(p: { name: string; pad?: boolean | "one"; held: string }): UiNode {
   return (
     <>
-      <Text style={s.keyName} maxLines={1}>{p.pad ? chordLabel(p.name) : p.name}</Text>
-      <Text style={s.keyWait} maxLines={1}>{p.pad ? "Press a button" : "Press a key"}</Text>
+      {keyTexts(p.pad ? chordLabel(p.name) : p.name, s.keyName)}
+      {p.held ? <Text style={s.keyHeld}>{`${p.held} +${PLUS_SPACE}`}</Text> : null}
+      <Text style={s.keyWait}>{p.pad ? "Press a button" : "Press a key"}</Text>
     </>
   );
 });
@@ -783,9 +846,19 @@ export function Slider(p: InputProps & { value: number; min: number; max: number
  *  action's, never a key read held); with `pad`, `player` (from 1) listens to that player's controller alone. Its look
  *  is the kit's, over longshot/ui's KeybindBase */
 export function Keybind(p: InputProps & { value: string; pad?: boolean | "one"; wheel?: boolean; ways?: boolean; player?: number;
+  combo?: boolean; nameOf?: (input: string) => string; heldHelp?: (held: string) => string;
   onChange?: (key: string) => void }): UiNode {
+  // (a combo's first input held while it waits: "L + Press a button", the input as nameOf names it, else its label;
+  //  its help then heldHelp's)
+  // (nameOf and heldHelp are the kit's own, never the engine's: a node's props are plain values)
+  const { nameOf, heldHelp, ...base } = p;
+  const [held, setHeld] = useState("");
+  const shown = held === "" ? "" : nameOf ? nameOf(held) : p.pad ? chordLabel(held) : held;
+  const help = shown !== "" && heldHelp ? heldHelp(shown) : p.help;
   return (
-    <KeybindBase {...p} style={withStyle(s.keybind, p.style)}><KeybindFace name={p.value === "" ? "-" : p.value} pad={p.pad} /></KeybindBase>
+    <KeybindBase {...base} help={help} onHeld={p.combo ? setHeld : undefined} style={withStyle(s.keybind, p.style)}>
+      <KeybindFace name={p.value === "" ? "-" : p.value} pad={p.pad} held={shown} />
+    </KeybindBase>
   );
 }
 
@@ -797,39 +870,84 @@ export function Keybind(p: InputProps & { value: string; pad?: boolean | "one"; 
  *  `wheel` lets the key's cell take a notch of the wheel (a mod's action's keybind); `ways` lets the button's cell
  *  (`pad: "one"`) take a way of the right stick (an ocarina note's); `icon` is drawn in the label at `iconAt`, in place
  *  of its `iconSpan` characters there (Field's). With no `keyValue` it has no key's cell (another player's control: the
- *  keyboard is player 1's), and `player` is whose controller its button's cell listens to. */
+ *  keyboard is player 1's), and `player` is whose controller its button's cell listens to. `combo` lets each cell take
+ *  a button combo (a Keybind's), `padNameOf` names the button held first of the button's; `keyBefore` and `padBefore`
+ *  are drawn before each cell (a game control's Press / Hold box; `keyBefore` only with a key's cell), `wide` gives its
+ *  boxes and cells more of the line. `fit`: in a line under FIT_ROOM (the Insert menu's card on a flat screen, not its
+ *  headset panel), its text at $text.small, its label on as many lines as it needs; with `wide` too, the keyboard's
+ *  cell narrower than the controller's. */
 export function BindingRow(p: { label: string; focusKey: string; help?: string; disabled?: boolean; autoFocus?: boolean;
   icon?: UiNode; iconAt?: number; iconSpan?: number;
   keyValue?: string; padValue: string; pad?: true | "one"; wheel?: boolean; ways?: boolean; keyOff?: boolean; padOff?: boolean;
-  player?: number;
-  moreLabel?: string; warn?: boolean; onKey?: (key: string) => void; onPad?: (pad: string) => void; onReset?: () => void;
+  player?: number; combo?: boolean; padNameOf?: (input: string) => string; keyBefore?: UiNode; padBefore?: UiNode;
+  keyHeldHelp?: (held: string) => string; padHeldHelp?: (held: string) => string; wide?: boolean; fit?: boolean;
+  moreLabel?: string; warn?: boolean;
+  onKey?: (key: string) => void; onPad?: (pad: string) => void; onReset?: () => void;
   onMore?: () => void; style?: StyleRef }): UiNode {
+  const [small, onLayout] = useFit(p.fit);
+  // (the keyboard's cell narrower than the controller's on a game control's line (`wide`), whose combos are the longer;
+  //  a mod's or a shortcut's keys are as long as its buttons)
+  const [keyCell, padCell] = small && p.wide
+    ? [[s.bindCell, s.bindKeyFit], [s.bindCell, s.bindPadFit]] : [s.bindCell, s.bindCell];
   // (a cell with no Keybind: its value read-only, in the warning colour with warn, as it has no focus to show its help)
-  const off = (value: string) => (
-    <Box style={[s.keybind, s.bindCell]}>
-      <Text style={p.warn ? [s.keyName, s.keyWarn] : s.keyName} maxLines={1}>{value || "-"}</Text>
-    </Box>
+  const off = (value: string, cell: StyleRef) => (
+    <Box style={[s.keybind, cell]}>{keyTexts(value || "-", p.warn ? [s.keyName, s.keyWarn] : s.keyName)}</Box>
   );
   // (a chord's names as their buttons' labels, as the cell that listens shows them)
   return (
-    <Field label={p.label} icon={p.icon} iconAt={p.iconAt} iconSpan={p.iconSpan} style={p.style}>
+    <Field label={p.label} icon={p.icon} iconAt={p.iconAt} iconSpan={p.iconSpan} wide={p.wide} small={small}
+      wrap={p.fit} style={small ? [s.bindFit, p.style] : p.style} onLayout={onLayout}>
       <Box style={s.bindCells}>
-        {p.keyValue === undefined ? null : p.keyOff ? off(p.keyValue) : (
+        {p.keyValue === undefined ? null : p.keyBefore ?? null}
+        {p.keyValue === undefined ? null : p.keyOff ? off(p.keyValue, keyCell) : (
           <Keybind label={p.label} focusKey={p.focusKey} help={p.help} disabled={p.disabled} autoFocus={p.autoFocus}
-            style={s.bindCell} wheel={p.wheel} value={p.keyValue} onChange={p.onKey} onReset={p.onReset} />
+            style={keyCell} wheel={p.wheel} combo={p.combo} heldHelp={p.keyHeldHelp} value={p.keyValue}
+            onChange={p.onKey} onReset={p.onReset} />
         )}
-        {p.padOff ? off(chordLabel(p.padValue)) : (
+        {p.padBefore ?? null}
+        {p.padOff ? off(chordLabel(p.padValue), padCell) : (
           <Keybind label={p.label} focusKey={`${p.focusKey}:pad`} help={p.help} disabled={p.disabled}
-            autoFocus={p.keyOff || p.keyValue === undefined ? p.autoFocus : undefined} style={s.bindCell} pad={p.pad ?? true}
-            ways={p.ways} player={p.player}
+            autoFocus={p.keyOff || p.keyValue === undefined ? p.autoFocus : undefined} style={padCell} pad={p.pad ?? true}
+            ways={p.ways} player={p.player} combo={p.combo} nameOf={p.padNameOf} heldHelp={p.padHeldHelp}
             value={p.padValue} onChange={p.onPad} onReset={p.onReset} />
         )}
         {p.onMore ? (
           <Button label={p.moreLabel ?? p.label} focusKey={`${p.focusKey}:more`} help={p.help} variant="ghost"
-            style={s.bindMore} onPress={p.onMore}><Text>{"…"}</Text></Button>
+            style={small ? [s.bindMore, s.bindMoreFit] : s.bindMore} onPress={p.onMore}><Text>{"…"}</Text></Button>
         ) : null}
       </Box>
     </Field>
+  );
+}
+
+/** The headings over a list of BindingRows, for its Section's `heads`: `keyLabel` centred over the rows' keys,
+ *  `padLabel` over their buttons. `keyBefore` and `padBefore` as the rows' (unseen here: each heading's room is its
+ *  cell's), `more` when the rows have their …. */
+export function BindingHeads(p: { keyLabel: string; padLabel: string; keyBefore?: UiNode; padBefore?: UiNode;
+  more?: boolean; wide?: boolean; fit?: boolean }): UiNode {
+  const [small, onLayout] = useFit(p.fit);
+  const split = small && p.wide;   // (the rows' cells' split, BindingRow's)
+  const ghost = (n: UiNode | undefined) => n === undefined || n === null ? null : <Box style={s.bindGhost} inert>{n}</Box>;
+  return (
+    <Box style={small ? [s.field, s.bindHeads, s.bindFit] : [s.field, s.bindHeads]} onLayout={onLayout}>
+      <Box style={s.fieldLabel} />
+      <Box style={controlStyle(p.wide, small)}>
+        <Box style={s.bindCells}>
+          {ghost(p.keyBefore)}
+          <Box style={split ? [s.bindHeadCell, s.bindKeyFit] : s.bindHeadCell}>
+            <Text style={s.bindHead}>{p.keyLabel}</Text>
+          </Box>
+          {ghost(p.padBefore)}
+          <Box style={split ? [s.bindHeadCell, s.bindPadFit] : s.bindHeadCell}>
+            <Text style={s.bindHead}>{p.padLabel}</Text>
+          </Box>
+          {p.more ? ghost(
+            <Button label="" variant="ghost" style={small ? [s.bindMore, s.bindMoreFit] : s.bindMore} disabled>
+              <Text>{"…"}</Text>
+            </Button>) : null}
+        </Box>
+      </Box>
+    </Box>
   );
 }
 
@@ -867,33 +985,62 @@ export function HelpLine(p: { placeholder?: string; style?: StyleRef }): UiNode 
  *  tint), so a mod fills a row and keeps the kit's layout. `icon`: drawn in the label's line, between its first
  *  `iconAt` characters and the rest (its end when left out: "Note (L" icon ")" with iconAt 7), in place of the
  *  `iconSpan` characters there (none when left out: an icon that draws its own, in a box of its own width); a row
- *  with no label has none */
+ *  with no label has none. `wide`: its control more of the row (a binding's line), more still with `small`
+ *  (BindingRow's `fit`); `wrap`: its label on as many lines as it needs, not cut; `onLayout`: the row's size */
 export function Field(p: { label?: string; icon?: UiNode; iconAt?: number; iconSpan?: number; style?: StyleRef;
-  compact?: boolean; enter?: boolean; behind?: UiNode; children?: UiNode }): UiNode {
+  compact?: boolean; wide?: boolean; small?: boolean; wrap?: boolean; enter?: boolean; behind?: UiNode;
+  onLayout?: (size: { width: number; height: number }) => void; children?: UiNode }): UiNode {
   // (iconAt and iconSpan kept inside the label: a negative or NaN one would slice from its end or lose it)
   const len = p.label?.length ?? 0, clamp = (v: number) => Number.isNaN(v) ? len : Math.max(0, Math.min(v, len));
   const at = clamp(p.iconAt ?? len), past = clamp(at + Math.max(0, p.iconSpan || 0));
   const behind = p.behind === undefined || p.behind === null ? null : <Box style={s.fieldBehind}>{p.behind}</Box>;
   if (p.label === undefined)
     return (
-      <Box style={withStyle(s.field, p.style)} focusRow focusEnter={p.enter}>
+      <Box style={withStyle(s.field, p.style)} focusRow focusEnter={p.enter} onLayout={p.onLayout}>
         {behind}
         <Box style={s.fieldWhole}>{p.children}</Box>
       </Box>
     );
   return (
-    <Box style={withStyle(s.field, p.style)} focusRow focusEnter={p.enter}>
+    <Box style={withStyle(s.field, p.style)} focusRow focusEnter={p.enter} onLayout={p.onLayout}>
       {behind}
-      {p.icon === undefined || p.icon === null ? <Text style={s.fieldLabel} maxLines={1}>{p.label}</Text> : (
+      {p.icon === undefined || p.icon === null
+        ? <Text style={s.fieldLabel} maxLines={p.wrap ? undefined : 1}>{p.label}</Text> : (
         <Box style={s.fieldLabelLine}>
           <Text style={s.fieldLabelHead} maxLines={1}>{p.label.slice(0, at)}</Text>
           {p.icon}
           {past < p.label.length ? <Text style={s.fieldLabelTail} maxLines={1}>{p.label.slice(past)}</Text> : null}
         </Box>
       )}
-      <Box style={p.compact ? s.fieldCompact : s.fieldControl}>{p.children}</Box>
+      <Box style={p.compact ? s.fieldCompact : controlStyle(p.wide, p.small)}>{p.children}</Box>
     </Box>
   );
+}
+
+/** A Field's control's room: its `wide` one (a binding's line), with `small` a narrow binding line's (BindingRow's
+ *  `fit`). */
+const controlStyle = (wide: boolean | undefined, small: boolean | undefined): StyleRef =>
+  !wide ? s.fieldControl : small ? [s.fieldControlWide, s.fieldControlWideFit] : s.fieldControlWide;
+
+/** The room under which a binding's line with `fit` (BindingRow's, BindingHeads') takes its small look, virtual px: the
+ *  Insert menu's card on a flat screen (two fifths of it, at least 640), not its whole width in the headset's panel,
+ *  where the line holds its text at the menu's own size. */
+const FIT_ROOM = 1100;
+
+/** Whether the last line with `fit` was under FIT_ROOM: a line made again starts so, so a page opened again draws its
+ *  lines at their size from its first frame. */
+let fitSmall = true;
+
+/** A binding line's `fit`: whether its room is under FIT_ROOM, as its onLayout hears it (false with no `fit`). */
+function useFit(fit: boolean | undefined): [boolean, ((size: { width: number; height: number }) => void) | undefined] {
+  const [small, setSmall] = useState(fitSmall);
+  if (!fit)
+    return [false, undefined];
+  return [small, (size) => {
+    fitSmall = size.width < FIT_ROOM;
+    if (fitSmall !== small)
+      setSmall(fitSmall);
+  }];
 }
 
 /** A declared setting's value as it is kept (longshot/settings): a keybind's is an object */

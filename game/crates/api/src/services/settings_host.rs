@@ -960,50 +960,137 @@ fn settle_set(r: i32, key: &str, promise: Promise) {
     }
 }
 
-/// An input of a binding's slot as the renderer's code: a gamepad's by its code, a key by its name, the toggle 0 or 1;
-/// `Ok(None)` clears the slot.
-fn input_code(slot: i64, input: &Json) -> ApiResult<(u16, Option<u16>)> {
+/// A rule's slot (Hold and button combos): its set, the input slot it is the rule of (0 or 1), and whether it is
+/// Hold (else the modifier).
+fn rule_slot(slot: u16) -> Option<(hb::Set, i32, bool)> {
+    [
+        (bind::PAD_LONG, hb::Set::Pad, true),
+        (bind::KEY_LONG, hb::Set::Key, true),
+        (bind::PAD_WITH, hb::Set::Pad, false),
+        (bind::KEY_WITH, hb::Set::Key, false),
+    ]
+    .into_iter()
+    .find_map(|(slots, set, long)| {
+        let at = slots.iter().position(|s| *s == slot)?;
+        Some((set, i32::try_from(at).ok()?, long))
+    })
+}
+
+/// A rule slot's binding with the slot's value `code` in its place: its set, its input slot, its input, its modifier (-1
+/// or 0 none) and Hold.
+fn rule_with(button: i32, slot: u16, code: Option<u16>) -> Option<(hb::Set, i32, i32, i32, bool)> {
+    let (set, at, long_slot) = rule_slot(slot)?;
+    let (with, long) = hb::rule(set, button, at);
+    let none = if set == hb::Set::Pad { -1 } else { 0 };
+    let input = hb::binding(set, button, at);
+    Some(if long_slot {
+        (set, at, input, with, code.unwrap_or(0) != 0)
+    } else {
+        (set, at, input, code.map_or(none, i32::from), long)
+    })
+}
+
+/// An input slot's binding as `code` and `with` would make it (a button combo, or `code` alone), its Hold kept: its set,
+/// its slot, its input, its modifier (-1 or 0 none) and Hold (none on the wheel, whose notches are only pressed). `None` for a slot that is no input slot, and for one input
+/// alone on a control without rules (bound as it always was: [`hb::bind`]).
+fn input_with(button: i32, slot: u16, code: u16, with: Option<u16>) -> Option<(hb::Set, i32, i32, i32, bool)> {
+    if with.is_none() && !hb::has_rules(button) {
+        return None;
+    }
+    let (set, at) = if bind::PAD.contains(&slot) {
+        (hb::Set::Pad, i32::from(slot))
+    } else if bind::KEY.contains(&slot) {
+        (hb::Set::Key, i32::from(slot) - 2)
+    } else {
+        return None;
+    };
+    let none = if set == hb::Set::Pad { -1 } else { 0 };
+    let long = hb::rule(set, button, at).1 && !(set == hb::Set::Key && key_names::press_only(code));
+    Some((set, at, i32::from(code), with.map_or(none, i32::from), long))
+}
+
+/// A gamepad input's code by its place's name, as a one-input pad Keybind writes it: "south", "l", "gl"; an ocarina
+/// note's a way of the right stick too, "rsUp", which the binding then takes only for a note (binds::pad_takes).
+fn pad_code(name: &str) -> ApiResult<u16> {
+    binds::chord::parse_of(name, [0; 4], binds::chord::NOTE_INPUTS)
+        .map(|c| c.all)
+        .filter(|m| m.count_ones() == 1)
+        .map(u32::trailing_zeros)
+        .filter(|c| i32::try_from(*c).is_ok_and(|c| c < hb::PAD_N || hb::RS_WAYS.contains(&c)))
+        .and_then(|c| u16::try_from(c).ok())
+        .ok_or_else(|| {
+            ApiError::argument(format!(
+                "{name:?} is no gamepad input a control takes (\"south\", \"l\"; a note's \"rsUp\")"
+            ))
+        })
+}
+
+/// A control's key by its name (a Keybind's: "F6", "A"), a notch of the wheel too (a short press).
+fn key_code(name: &str) -> ApiResult<u16> {
+    host_sys::input::key_vk(name)
+        .and_then(|v| u16::try_from(v).ok())
+        .ok_or_else(|| ApiError::argument(format!("{name:?} is no key's name (a Keybind's: \"F6\", \"A\")")))
+}
+
+/// A key a button combo holds first ([`key_code`]'s): never the wheel, whose notches are only pressed.
+fn held_key_code(name: &str) -> ApiResult<u16> {
+    let vk = key_code(name)?;
+    if key_names::press_only(vk) {
+        return Err(ApiError::argument(format!("{name:?}: a combo's first key is held, and the wheel never is")));
+    }
+    Ok(vk)
+}
+
+/// A button combo's text, its modifier first, as a combo Keybind writes it ("zl+east", "Ctrl+R"), split where both of
+/// its parts are inputs (a key's name may hold a `+` of its own: "Ctrl+Num+"); `None` for one input alone.
+fn combo_of<T>(
+    text: &str,
+    first: impl Fn(&str) -> ApiResult<T>,
+    code: impl Fn(&str) -> ApiResult<T>,
+) -> Option<(T, T)> {
+    text.match_indices('+').find_map(|(at, _)| Some((first(&text[..at]).ok()?, code(&text[at + 1..]).ok()?)))
+}
+
+/// An input of a binding's slot as the renderer's code: a gamepad's by its code or its name, a key by its name, the
+/// toggle and Hold 0 or 1; `Ok(None)` clears the slot. A key's or a gamepad's slot takes a button combo too, its
+/// modifier first ("zl+east", "Ctrl+R"): the modifier is the third value. A combo bound is the slot's whole binding: one
+/// input alone takes the modifier away.
+fn input_code(slot: i64, input: &Json) -> ApiResult<(u16, Option<u16>, Option<u16>)> {
     let slot = u16::try_from(slot)
         .ok()
-        .filter(|s| *s <= bind::TOGGLE)
-        .ok_or_else(|| ApiError::argument(format!("slot {slot}: 0 to {}", bind::TOGGLE)))?;
-    let code = match input.to_value()? {
-        J::Null => None,
-        J::String(name) if bind::KEY.contains(&slot) => {
-            let vk = host_sys::input::key_vk(&name)
-                .and_then(|v| u16::try_from(v).ok())
-                .ok_or_else(|| ApiError::argument(format!("{name:?} is no key's name (a Keybind's: \"F6\", \"A\")")))?;
-            Some(vk)
-        }
-        // (a gamepad's input by its place's name, as a one-input pad Keybind writes it: "south", "l", "gl"; an ocarina
-        // note's a way of the right stick too, "rsUp", which the binding then takes only for a note, binds::pad_takes)
-        J::String(name) if bind::PAD.contains(&slot) => Some(
-            binds::chord::parse_of(&name, [0; 4], binds::chord::NOTE_INPUTS)
-                .map(|c| c.all)
-                .filter(|m| m.count_ones() == 1)
-                .map(u32::trailing_zeros)
-                .filter(|c| i32::try_from(*c).is_ok_and(|c| c < hb::PAD_N || hb::RS_WAYS.contains(&c)))
-                .and_then(|c| u16::try_from(c).ok())
-                .ok_or_else(|| {
-                    ApiError::argument(format!(
-                        "{name:?} is no gamepad input a control takes (\"south\", \"l\"; a note's \"rsUp\")"
-                    ))
-                })?,
-        ),
-        J::Bool(on) if slot == bind::TOGGLE => Some(u16::from(on)),
-        J::Number(n) if !bind::KEY.contains(&slot) => Some(
-            n.as_u64()
-                .and_then(|c| u16::try_from(c).ok())
-                .filter(|c| *c != 0xFFFF)
-                .ok_or_else(|| ApiError::argument(format!("input {n}: a whole number, 0 to 65534")))?,
+        .filter(|s| *s <= bind::LAST)
+        .ok_or_else(|| ApiError::argument(format!("slot {slot}: 0 to {}", bind::LAST)))?;
+    let named = bind::KEY.contains(&slot) || bind::KEY_WITH.contains(&slot);
+    let flag = slot == bind::TOGGLE || bind::PAD_LONG.contains(&slot) || bind::KEY_LONG.contains(&slot);
+    let (code, with) = match input.to_value()? {
+        J::Null => (None, None),
+        J::String(name) if bind::KEY.contains(&slot) => match combo_of(&name, held_key_code, key_code) {
+            Some((with, code)) => (Some(code), Some(with)),
+            None => (Some(key_code(&name)?), None),
+        },
+        J::String(name) if named => (Some(held_key_code(&name)?), None),
+        J::String(name) if bind::PAD.contains(&slot) => match combo_of(&name, pad_code, pad_code) {
+            Some((with, code)) => (Some(code), Some(with)),
+            None => (Some(pad_code(&name)?), None),
+        },
+        J::String(name) if bind::PAD_WITH.contains(&slot) => (Some(pad_code(&name)?), None),
+        J::Bool(on) if flag => (Some(u16::from(on)), None),
+        J::Number(n) if !named => (
+            Some(
+                n.as_u64()
+                    .and_then(|c| u16::try_from(c).ok())
+                    .filter(|c| *c != 0xFFFF)
+                    .ok_or_else(|| ApiError::argument(format!("input {n}: a whole number, 0 to 65534")))?,
+            ),
+            None,
         ),
         _ => {
             return Err(ApiError::argument(
-                "input: a gamepad's code or input's name (slots 0 and 1), a key's name (2 and 3), 0 or 1 (4), or null",
+                "input: a gamepad's code or input's name (slots 0, 1, 9 and 10), a key's name (2, 3, 11 and 12), 0 or 1 (4 to 8), or null",
             ));
         }
     };
-    Ok((slot, code))
+    Ok((slot, code, with))
 }
 
 /// The host's number of the control `key` binds: another player's (`player2.bind_a`) its own by [`hb::PLAYER`].
@@ -1032,22 +1119,45 @@ fn binding_json(r: Option<&MenuRow>, button: i32, face: i32, switch2_pro: bool) 
     let keys = hb::has_keys(button).then(|| [0, 1].map(|slot| key_text(hb::binding(hb::Set::Key, button, slot))));
     let on = r.map_or(button == hb::SPRINT, |r| r.value == SettingValue::Bool(true));
     let default = r.map_or(button == hb::SPRINT, |r| r.default == SettingValue::Bool(true));
+    // (each slot's rule, on a control that takes them: its modifier's name (null for none: a combo's first input; and
+    // for a slot with no input, where it does nothing and the next input bound replaces it), and Hold)
+    let rules = hb::has_rules(button);
+    let with_name = |set: hb::Set, slot: i32| {
+        let (w, input) = (hb::rule(set, button, slot).0, hb::binding(set, button, slot));
+        match set {
+            hb::Set::Pad if w >= 0 && input >= 0 => lit(hb::pad_name(w, face, switch2_pro)),
+            hb::Set::Key if w > 0 && input > 0 => key_text(w),
+            _ => J::Null,
+        }
+    };
+    let pad_with = (rules && pad).then(|| [0, 1].map(|slot| with_name(hb::Set::Pad, slot)));
+    let keys_with = rules.then(|| [0, 1].map(|slot| with_name(hb::Set::Key, slot)));
+    let long = rules.then(|| {
+        [(hb::Set::Pad, 0), (hb::Set::Pad, 1), (hb::Set::Key, 0), (hb::Set::Key, 1)].map(|(s, k)| {
+            // (null: the wheel's notches are only pressed, so there is no Hold there)
+            let input = u16::try_from(hb::binding(s, button, k)).unwrap_or(0);
+            (s == hb::Set::Pad || !key_names::press_only(input)).then(|| hb::rule(s, button, k).1)
+        })
+    });
     // (None first, its code null: a gamepad slot can be left unbound, and one that is shows None, not the first button;
     // an ocarina note's the right stick's ways last)
     let inputs: Vec<J> = if pad {
         std::iter::once(json!({ "code": null, "name": lit("None") }))
-            .chain(
-                (0..hb::PAD_N)
-                    .chain(hb::RS_WAYS)
-                    .filter(|&c| hb::pad_takes(button, c))
-                    .map(|c| json!({ "code": c, "name": lit(hb::pad_name(c, face, switch2_pro)) })),
-            )
+            .chain((0..hb::PAD_N).chain(hb::RS_WAYS).filter(|&c| hb::pad_takes(button, c)).map(|c| {
+                // (`id`: its place's name, as a pad Keybind gives it: "zl")
+                let id = u32::try_from(c)
+                    .ok()
+                    .and_then(|c| 1u32.checked_shl(c))
+                    .map_or(String::new(), |bit| binds::chord::name_of(bit, [0; 4], binds::chord::NOTE_INPUTS));
+                json!({ "code": c, "id": id, "name": lit(hb::pad_name(c, face, switch2_pro)) })
+            }))
             .collect()
     } else {
         Vec::new()
     };
     json!({ "pad": pads, "keys": keys, "toggle": toggle.then(|| lit(if on { "On" } else { "Off" })),
-        "isDefault": hb::is_default(button) && (!toggle || on == default), "inputs": inputs })
+        "isDefault": hb::is_default(button) && (!toggle || on == default), "inputs": inputs,
+        "padWith": pad_with, "keysWith": keys_with, "long": long })
 }
 
 /// A binding's row's text: its inputs' names (its gamepad's two, then its keys), tab-separated, each a text key of
@@ -1065,25 +1175,49 @@ fn binding_text(button: i32, face: i32, switch2_pro: bool) -> String {
     });
     let offered = hb::has_pad(button).then(|| [0, hb::PADDLE].map(|code| hb::pad_name(code, face, switch2_pro)));
     let pads = pads.into_iter().flatten().map(str::to_owned);
+    // (then, while a slot has one, each slot's rule: its modifier's name and Hold, so a rule's change draws it)
+    let slots = [(hb::Set::Pad, 0), (hb::Set::Pad, 1), (hb::Set::Key, 0), (hb::Set::Key, 1)];
+    let rules = slots.map(|(set, k)| (set, hb::rule(set, button, k)));
+    let none = |set: &hb::Set| if *set == hb::Set::Pad { -1 } else { 0 };
+    let ruled = hb::has_rules(button) && rules.iter().any(|(set, (w, long))| *long || *w != none(set));
+    let rule_names = rules.into_iter().filter(|_| ruled).flat_map(|(set, (w, long))| {
+        let with = match set {
+            hb::Set::Pad => hb::pad_name(w, face, switch2_pro).to_owned(),
+            hb::Set::Key if w <= 0 => "None".to_owned(),
+            hb::Set::Key => hb::key_name(w).unwrap_or_else(|| format!("Key {w}")),
+        };
+        [with, if long { "Hold" } else { "None" }.to_owned()]
+    });
     pads.chain(keys.into_iter().flatten())
         .chain(offered.into_iter().flatten().map(str::to_owned))
+        .chain(rule_names)
         .collect::<Vec<_>>()
         .join("\t")
 }
 
 /// A binding's question before `code` goes to its slot (`"F7 is used by Jump."`: the input, then the controls that use
 /// it, each its name: [`hb::LABELS`]), `""` when no other control uses it.
-fn binding_question(button: i32, slot: u16, code: Option<u16>, face: i32, switch2_pro: bool) -> J {
+fn binding_question(button: i32, slot: u16, [code, with]: [Option<u16>; 2], face: i32, switch2_pro: bool) -> J {
     let none = json!({ "key": "", "vars": [] });
-    let Some(code) = code.map(i32::from) else { return none };
-    let set = if bind::PAD.contains(&slot) {
-        hb::Set::Pad
-    } else if bind::KEY.contains(&slot) {
-        hb::Set::Key
-    } else {
-        return none;
+    // (the binding the slot would have: its input, its modifier and Hold together, a rule's slot's with the slot's input)
+    let binding = match code {
+        Some(c) if rule_slot(slot).is_none() => input_with(button, slot, c, with),
+        _ => rule_with(button, slot, code),
     };
-    let conflicts = hb::conflicts(set, button, i32::from(slot & 1), code);
+    let (set, code, with, conflicts) = if let Some((set, at, code, with, long)) = binding {
+        (set, code, with, hb::rule_conflicts(set, button, at, code, with, long))
+    } else {
+        // (one input alone on a control without rules)
+        let Some(code) = code.map(i32::from) else { return none };
+        let set = if bind::PAD.contains(&slot) {
+            hb::Set::Pad
+        } else if bind::KEY.contains(&slot) {
+            hb::Set::Key
+        } else {
+            return none;
+        };
+        (set, code, if set == hb::Set::Pad { -1 } else { 0 }, hb::conflicts(set, button, i32::from(slot & 1), code))
+    };
     let mut names: Option<J> = None;
     for b in (0..64).filter(|b| conflicts >> b & 1 != 0) {
         let Some(name) = usize::try_from(b).ok().and_then(|i| hb::LABELS.get(i)) else { continue };
@@ -1094,10 +1228,12 @@ fn binding_question(button: i32, slot: u16, code: Option<u16>, face: i32, switch
         });
     }
     let Some(names) = names else { return none };
-    let input = match set {
-        hb::Set::Pad => json!({ "key": hb::pad_name(code, face, switch2_pro), "vars": [] }),
-        hb::Set::Key => key_text(code),
+    let name = |c: i32| match set {
+        hb::Set::Pad => json!({ "key": hb::pad_name(c, face, switch2_pro), "vars": [] }),
+        hb::Set::Key => key_text(c),
     };
+    let held = if set == hb::Set::Pad { with >= 0 } else { with > 0 };
+    let input = if held { json!({ "key": "%s + %s", "vars": [name(with), name(code)] }) } else { name(code) };
     json!({ "key": "%s is used by %s.", "vars": [input, names] })
 }
 
@@ -1959,7 +2095,10 @@ impl Services {
                         })
                         .collect(),
                 ),
-                J::Array(list) => J::Array(list.iter().map(|t| J::String(self.say(id, t))).collect()),
+                // (a binding's modifiers: null for a slot with none)
+                J::Array(list) => J::Array(
+                    list.iter().map(|t| if t.is_null() { J::Null } else { J::String(self.say(id, t)) }).collect(),
+                ),
                 J::Null => J::Null,
                 t => J::String(self.say(id, t)),
             };
@@ -2370,7 +2509,7 @@ impl SettingsHostApi for Services {
         let Some(button) = button_of(key) else { return Ok(Json::null()) };
         let (face, switch2_pro) = self.names_of(button);
         let mut b = binding_json(self.service_row(key).as_ref(), button, face, switch2_pro);
-        b = self.said(cx.mod_id, b, &["pad", "keys", "toggle"]);
+        b = self.said(cx.mod_id, b, &["pad", "keys", "toggle", "padWith", "keysWith"]);
         if let Some(inputs) = b["inputs"].as_array_mut() {
             for i in inputs {
                 i["name"] = J::String(self.say(cx.mod_id, &i["name"]));
@@ -2380,10 +2519,10 @@ impl SettingsHostApi for Services {
     }
 
     fn bind_question(&self, cx: &mut CallCx<'_>, key: &str, slot: i64, input: &Json) -> ApiResult<String> {
-        let (slot, code) = input_code(slot, input)?;
+        let (slot, code, with) = input_code(slot, input)?;
         let Some(button) = button_of(key) else { return Ok(String::new()) };
         let (face, switch2_pro) = self.names_of(button);
-        Ok(self.say(cx.mod_id, &binding_question(button, slot, code, face, switch2_pro)))
+        Ok(self.say(cx.mod_id, &binding_question(button, slot, [code, with], face, switch2_pro)))
     }
 
     fn bind(
@@ -2395,7 +2534,7 @@ impl SettingsHostApi for Services {
         swap: bool,
         promise: Promise,
     ) -> ApiResult<()> {
-        let (slot, code) = input_code(slot, input)?;
+        let (slot, code, with) = input_code(slot, input)?;
         if slot == bind::TOGGLE {
             // (a control's Toggle is its bind_* setting)
             if self.set_service(key, i64::from(code.unwrap_or(0) != 0)) {
@@ -2409,16 +2548,35 @@ impl SettingsHostApi for Services {
             promise.reject(ApiError::settings_host("unknown_row", format!("The menu has no row \"{key}\".")));
             return Ok(());
         };
-        let (set, at) = if bind::PAD.contains(&slot) { (hb::Set::Pad, slot) } else { (hb::Set::Key, slot - 2) };
-        if set == hb::Set::Key && !hb::has_keys(button) {
+        // (a slot's rule, Hold or the modifier, beside its input; an input slot's input with its modifier, a combo's or none,
+        // and its Hold kept: the binding set whole)
+        let binding = match code {
+            Some(c) if rule_slot(slot).is_none() => input_with(button, slot, c, with),
+            _ => rule_with(button, slot, code),
+        };
+        let keys_slot = bind::KEY.contains(&slot) || bind::KEY_WITH.contains(&slot) || bind::KEY_LONG.contains(&slot);
+        if keys_slot && !hb::has_keys(button) {
             promise.reject(ApiError::settings_host("off_step", "The keyboard is player 1's."));
             return Ok(());
         }
-        if set == hb::Set::Pad && (!hb::has_pad(button) || code.is_some_and(|c| !hb::pad_takes(button, i32::from(c)))) {
-            promise.reject(ApiError::settings_host("off_step", "No step of this setting reaches that value."));
-            return Ok(());
-        }
-        match hb::bind(set, button, i32::from(at), code.map(i32::from), swap) {
+        let takes = |set: hb::Set, c: i32| set == hb::Set::Key || (hb::has_pad(button) && hb::pad_takes(button, c));
+        let bound = if let Some((set, at, code, with, long)) = binding {
+            if !takes(set, code) && code >= 0 && rule_slot(slot).is_none() {
+                promise.reject(ApiError::settings_host("off_step", "No step of this setting reaches that value."));
+                return Ok(());
+            }
+            hb::bind_rule(set, button, at, code, with, long, swap)
+        } else {
+            let (set, at) = if bind::PAD.contains(&slot) { (hb::Set::Pad, slot) } else { (hb::Set::Key, slot - 2) };
+            if set == hb::Set::Pad
+                && (!hb::has_pad(button) || code.is_some_and(|c| !hb::pad_takes(button, i32::from(c))))
+            {
+                promise.reject(ApiError::settings_host("off_step", "No step of this setting reaches that value."));
+                return Ok(());
+            }
+            hb::bind(set, button, i32::from(at), code.map(i32::from), swap)
+        };
+        match bound {
             hb::Bound::Done => {
                 self.binds_moved();
                 promise.resolve(Value::Bool(true));
@@ -2875,16 +3033,43 @@ mod tests {
     #[test]
     fn a_binding_input_is_its_slots_code() {
         let j = |t: &str| Json::parse(t).expect("json");
-        assert_eq!(input_code(0, &j("5")).expect("pad"), (0, Some(5)));
-        assert_eq!(input_code(2, &j("null")).expect("clear"), (2, None));
-        assert_eq!(input_code(4, &j("true")).expect("toggle"), (4, Some(1)));
+        assert_eq!(input_code(0, &j("5")).expect("pad"), (0, Some(5), None));
+        assert_eq!(input_code(2, &j("null")).expect("clear"), (2, None, None));
+        assert_eq!(input_code(4, &j("true")).expect("toggle"), (4, Some(1), None));
         assert!(input_code(2, &j("5")).is_err(), "a key by its name");
         assert!(input_code(0, &j("\"F7\"")).is_err(), "a pad's input by its code");
-        assert!(input_code(5, &j("1")).is_err(), "no slot 5");
+        assert_eq!(input_code(5, &j("true")).expect("a pad slot's Hold"), (5, Some(1), None));
+        assert_eq!(input_code(9, &j("15")).expect("a pad slot's modifier"), (9, Some(15), None));
+        assert_eq!(input_code(11, &j("\"Shift\"")).expect("a key slot's modifier, by name"), (11, Some(0x10), None));
+        assert!(input_code(11, &j("16")).is_err(), "a key's modifier by its name");
+        assert_eq!(rule_slot(8), Some((hb::Set::Key, 1, true)));
+        assert_eq!(rule_slot(10), Some((hb::Set::Pad, 1, false)));
+        assert_eq!(rule_slot(4), None, "the toggle is no rule");
+        assert!(input_code(13, &j("1")).is_err(), "no slot 13");
         assert!(input_code(0, &j("65535")).is_err(), "the clear code is null's");
-        assert_eq!(input_code(2, &j("\"MouseMiddle\"")).expect("a mouse button"), (2, Some(0x04)));
-        assert_eq!(input_code(2, &j("\"WheelUp\"")).unwrap(), (2, Some(key_names::WHEEL_UP)), "a notch: a short press");
-        assert_eq!(input_code(3, &j("\"WheelDown\"")).unwrap(), (3, Some(key_names::WHEEL_DOWN)));
+        assert_eq!(input_code(2, &j("\"MouseMiddle\"")).expect("a mouse button"), (2, Some(0x04), None));
+        assert_eq!(
+            input_code(2, &j("\"WheelUp\"")).unwrap(),
+            (2, Some(key_names::WHEEL_UP), None),
+            "a notch: a short press"
+        );
+        assert_eq!(input_code(3, &j("\"WheelDown\"")).unwrap(), (3, Some(key_names::WHEEL_DOWN), None));
+    }
+
+    #[test]
+    fn a_button_combo_is_its_modifier_then_its_input() {
+        let j = |t: &str| Json::parse(t).expect("json");
+        let pad = |name: &str| pad_code(name).expect("a gamepad input");
+        assert_eq!(
+            input_code(0, &j("\"zl+east\"")).expect("ZL held, then the right button"),
+            (0, Some(pad("east")), Some(pad("zl"))),
+            "expected the right button as the input and ZL as its modifier"
+        );
+        assert_eq!(input_code(2, &j("\"Ctrl+R\"")).expect("Ctrl held, then R"), (2, Some(0x52), Some(0x11)));
+        assert_eq!(input_code(3, &j("\"Num+\"")).expect("one key with a + in its name"), (3, Some(0x6B), None));
+        assert_eq!(input_code(2, &j("\"Ctrl+Num+\"")).expect("Ctrl, then Num +"), (2, Some(0x6B), Some(0x11)));
+        assert!(input_code(9, &j("\"zl+east\"")).is_err(), "a modifier's own slot takes one input, not a combo");
+        assert!(input_code(0, &j("\"zl+nothing\"")).is_err(), "a combo of an input that is none");
     }
 
     /// A choice of the graphics area's, as the settings service gives its row.
@@ -3443,19 +3628,78 @@ mod tests {
         assert_eq!(j["inputs"].as_array().map(Vec::len), Some(22), "None, then the gamepad's 21");
         assert_eq!(j["inputs"][0], json!({ "code": null, "name": { "key": "None", "vars": [] } }), "None unbinds");
         assert_eq!(j["inputs"][0]["name"], j["pad"][1], "an unbound slot shows None, not the first button");
-        let q = binding_question(a, bind::KEY[1], Some(0x20), 0, false);
+        let q = binding_question(a, bind::KEY[1], [Some(0x20), None], 0, false);
         assert_eq!(
             q,
             json!({ "key": "%s is used by %s.", "vars": [{ "key": "Space", "vars": [] },
             { "key": "%s", "vars": [{ "key": "B", "vars": [] }] }] })
         );
-        assert_eq!(binding_question(a, bind::KEY[1], Some(0x41), 0, false)["key"], "", "no other control uses it");
+        assert_eq!(
+            binding_question(a, bind::KEY[1], [Some(0x41), None], 0, false)["key"],
+            "",
+            "no other control uses it"
+        );
         assert_eq!(binding_text(a, 0, false), "A\tNone\tF7\tNone\tB\tR4", "its inputs, then names of its choices");
         assert_eq!(binding_text(a, 0, true), "A\tNone\tF7\tNone\tB\tGR", "no paddle bound: the choices' name moves it");
         assert_eq!(
             binding_json(None, hb::SPRINT, 0, false)["toggle"],
             json!({ "key": "On", "vars": [] }),
             "Sprint's, by default"
+        );
+        // (a button's rules: none, then B's Space held long, and A's F7 asked about as B's binding when held long too)
+        assert_eq!(j["padWith"], json!([null, null]), "no modifier: null, not a name");
+        assert_eq!(j["long"], json!([false, false, false, false]));
+        fake::rule(hb::Set::Key, b, 0, 0, true);
+        fake::bind(hb::Set::Key, a, 1, 0x20);
+        assert_eq!(binding_question(a, bind::KEY_LONG[1], [Some(1), None], 0, false)["key"], "%s is used by %s.");
+        assert_eq!(
+            binding_question(a, bind::KEY_LONG[1], [Some(0), None], 0, false)["key"],
+            "",
+            "Space alone is A's own"
+        );
+        fake::rule(hb::Set::Pad, a, 0, 15, true);
+        let j = binding_json(Some(&r), a, 0, false);
+        assert_eq!((&j["padWith"][0], &j["long"][0]), (&json!({ "key": "ZL", "vars": [] }), &json!(true)));
+        assert!(binding_text(a, 0, false).ends_with("\tZL\tHold\tNone\tNone\tNone\tNone\tNone\tNone"));
+        // (the wheel: no Hold there, and a notch for a slot with Hold is bound as a press; a key keeps the slot's Hold)
+        fake::bind(hb::Set::Key, a, 1, i32::from(key_names::WHEEL_DOWN));
+        assert_eq!(binding_json(Some(&r), a, 0, false)["long"], json!([true, false, false, null]));
+        fake::bind(hb::Set::Key, a, 1, 0x41);
+        fake::rule(hb::Set::Key, a, 1, 0, true);
+        let bound = |code: u16| input_with(a, bind::KEY[1], code, None).map(|(.., long)| long);
+        assert_eq!((bound(key_names::WHEEL_UP), bound(0x42)), (Some(false), Some(true)));
+        for code in 0..=255u16 {
+            assert_eq!(
+                binds::is_wheel(i32::from(code)),
+                key_names::press_only(code),
+                "key {code}: the two lists agree"
+            );
+        }
+        fake::rule(hb::Set::Key, a, 1, 0, false);
+        // (its input cleared, the modifier does nothing and is not shown: no "ZL + " before nothing; Hold stays)
+        fake::bind(hb::Set::Pad, a, 0, -1);
+        let j = binding_json(Some(&r), a, 0, false);
+        assert_eq!((&j["padWith"][0], &j["long"][0]), (&J::Null, &json!(true)), "expected no modifier, Hold kept: {j}");
+        // (a button combo is asked about whole: ZL held, then the right button, is B's; the right button alone is not)
+        let pad = |name: &str| pad_code(name).expect("a gamepad input");
+        fake::bind(hb::Set::Pad, b, 0, i32::from(pad("east")));
+        fake::rule(hb::Set::Pad, b, 0, i32::from(pad("zl")), false);
+        let q = binding_question(a, bind::PAD[1], [Some(pad("east")), Some(pad("zl"))], 0, false);
+        assert_eq!(
+            q["vars"][0],
+            json!({ "key": "%s + %s", "vars": [{ "key": "ZL", "vars": [] }, { "key": "A", "vars": [] }] }),
+            "expected the combo named whole, its modifier first: {q}"
+        );
+        assert_eq!(q["vars"][1], json!({ "key": "%s", "vars": [{ "key": "B", "vars": [] }] }), "B has it: {q}");
+        assert_eq!(
+            binding_question(a, bind::PAD[1], [Some(pad("east")), None], 0, false)["key"],
+            "",
+            "the right button alone is no control's but A's own"
+        );
+        assert_eq!(
+            binding_json(None, hb::button_of("bind_walk").expect("walk"), 0, false)["long"],
+            J::Null,
+            "no rules"
         );
     }
 

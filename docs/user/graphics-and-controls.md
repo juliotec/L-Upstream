@@ -214,7 +214,7 @@ preset.
 | | Microphone gain | 0% to 400%, in steps of 10: the game's own input level, without changing the system's volume | 100% |
 | | Test microphone | Start/stop capture; the Microphone level line under it shows the level while it runs | Stopped |
 | | Microphone level | A live bar, shown while Test microphone runs: the level after the gain | |
-| Controls | Bindings | Opens the Bindings page: every binding in one list, a row each with its key and its controller button or chord (Confirm on a field, then press the key, or the button or buttons together and let go; five seconds with none pressed, or Esc, cancels; Delete clears); **…** on a row opens its details: the second key and button, Toggle where there is one, Clear and Reset | |
+| Controls | Bindings | Opens the Bindings page: every binding in one list, a row each with its key and its controller button or chord (Confirm on a field, then press the key, or the button or buttons together and let go; five seconds with none pressed, or Esc, cancels; Delete clears); **…** on a row opens its details: the second key and button, Toggle where there is one, Clear and Reset. A button's key and gamepad input each have a Press / Hold box before them, and take a button combo: hold the first input, then press the second (player 1's controls: another player's have neither). | |
 | | Players | In a game several can play on one screen: opens the Players page, which says which controller plays for whom. Controllers join in the order they were connected, so most of the time there is nothing to do there; the page opens by itself when the game asks for more controllers than are connected. **A controller for each player** off gives every controller to player 1. Choose a player there for their controls: the same as player 1's, or **Controls of their own**, a copy of player 1's to change for that player alone: each button, the layout preset, the stick's dead zone and range, vibration and motion. A button is bound by pressing it on that player's controller. The keyboard and mouse are always player 1's | Set by the game |
 | | Layout preset | Auto follows the first controller. Confirm is on the right on Switch controllers, A on GameCube controllers, and on the bottom on Xbox, PlayStation, Steam and other PC controllers. HORI's GameCube-style Battle Pad counts as an Xbox controller, here and for the button prompts, when it sends an Xbox controller's buttons (not through Steam Input). Nintendo, Xbox / PC, Swap Face and Switch 2 Pro select a fixed layout. A face-button rebind also selects a fixed layout. | Auto |
 | | Keyboard layout | On the Bindings page: Auto (the keyboard Windows uses, read once a Longshot window is in front: at the start that is when the window first takes focus, and until then the keys stay as your file has them), QWERTY, AZERTY, QWERTZ, Dvorak, Colemak: the default keys go to their places on it (Z Q S D on AZERTY), a key counts as one you bound yourself unless it is that control's default (a key an older profile holds at a default's US place counts as the default and moves with the layout; any other stays where it is). A default whose new key one of yours already has is left empty, and comes back when a layout without that clash is chosen. With keyboard prompts, the game's pictures of several movement keys at once show W A S D alone: on another layout they show the stick (Windows only, Linux reads the keys by their place) | Auto |
@@ -915,6 +915,21 @@ game's other prompts too, such as Dive or Ride. The roll button then rolls besid
 leave Pick up or Talk empty, the roll button does that job as well, as the game's own button does. The rows take keys as
 well, but no mouse buttons. The prompts show the input you chose. One on a shoulder button or a key is shown on its own, without
 the face buttons around it. Set In play layout to Game's to clear them.
+
+**Hold and button combos** give a controller with few buttons more controls, on any controller and the keyboard. On
+**Controls → Bindings** each button's key and gamepad input (the Switch's buttons and Sprint) has a box before it,
+**Press** or **Hold** (a press on it changes it): with Hold, the control acts once the input has been held for half a
+second. A **button combo** is two inputs, the first held: Confirm on the field, hold the first input ("L1 / LB + Press a
+button" shows), and press the second while it is held, which sets the combo at once; let the first go alone and it is
+bound alone. Keys work the same ("Ctrl + R"). A binding is its input, its combo's first input and Hold together, so one
+input can press one control and, held or in a combo, others. What that costs: on an input with a Hold, or one that is
+the first of a combo, the plain press acts when you let the input go, as a short tap, so a hold of its own (the shield,
+Z-targeting, the bow's aim, Sprint) no longer holds there; the first input of a combo you used does nothing of its own.
+Hold can be set before its input: turn it on beside an empty field, then choose the input. The mouse wheel can't be
+held: its box stays Press. While the ocarina waits for
+a note these stand aside: each input plays its plain press at once (one with only Hold or a combo, its note), and one
+still held when the wait ends stays as it was until you let it go (ZL's song sheet stays up while ZL is held). The
+timing follows the game's clock, so a recording replays the same.
 
 **Mouse in the game's menus (Windows):** the title screen, the pause menu, the map and the save dialogs free the mouse.
 Point at an entry and left-click to choose it (A), right-click to go back (B); a click on a button prompt at the bottom

@@ -3,11 +3,11 @@
 
 import { Canvas, Text, memo, styles, useHost, useMemo, useState } from "longshot/ui";
 import type { Draw, StyleRef, UiNode } from "longshot/ui";
-import { BindingRow as KitBindingRow, Button, Checkbox, Checklist, Choice, Column, Field, Keybind, Link, Note, PickList, Progress, Row, Section, Slider,
+import { BindingHeads, BindingRow as KitBindingRow, Button, Checkbox, Checklist, Choice, Column, Field, Keybind, Link, Note, PickList, Progress, Row, Section, Slider,
   TextInput } from "longshot/ui/kit";
 import type { ChecklistItem } from "longshot/ui/kit";
 import * as host from "longshot/settings-host";
-import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
+import type { SettingsHostBinding, SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
 import * as mods from "longshot/mods-host";
 import type { ModsHostTab } from "longshot/mods-host";
 import { keptRow, useDecls, useRow, useRows, useStatus, useStatusOf } from "longshot/settings-host/store";
@@ -53,6 +53,8 @@ interface RowProps {
   readonly custom?: SettingsHostDecl;
   /** A search led to Custom output size: its field takes the focus. */
   readonly customFocus?: true;
+  /** On the Bindings page: a keybind's line as its game controls' are (BindingRow's `fit`). */
+  readonly fit?: true;
 }
 
 /** A press of the row: asked first when it has a question. */
@@ -363,6 +365,68 @@ function n64Note(key: string, label: string): { icon?: UiNode; iconAt?: number; 
   };
 }
 
+/** Hold's help, on a binding's Press / Hold box: a key's, a button's. */
+const HOLD_HELP = {
+  keys: "Hold: held for half a second. A tap of the same key then acts when you let go.",
+  pad: "Hold: held for half a second. A tap of the same button then acts when you let go.",
+} as const;
+
+/** A Press / Hold box's help on a slot that has the mouse wheel. */
+const WHEEL_HELP = "The mouse wheel can't be held.";
+
+/** A combo's help while its first input is held (%s: that input). */
+const HELD_HELP = {
+  keys: "Press another key to add it, or let go for %s alone.",
+  pad: "Press another button to add it, or let go for %s alone.",
+} as const;
+
+/** A slot's binding as the player reads it: a button combo's first input, then its own (`L1 / LB + R1 / RB`). */
+const comboText = (input: string, held: string | null | undefined) => held ? `${held} + ${input}` : input;
+
+/** A gamepad input's name as the binding names its inputs, by its place's name (`zl`, as a pad Keybind gives it). */
+const padNameOf = (b: SettingsHostBinding) => (id: string) => b.inputs.find((x) => x.id === id)?.name ?? id;
+
+/** A binding's slot's Press / Hold box, before its key or button: a press makes it the other (Hold: held for half a
+ *  second, a tap acting when it is let go); on the mouse wheel it stays Press, and its help says why. `set` the slot's
+ *  set, `k` its slot (0, 1). */
+function HoldBox({ d, b, go, set, k, disabled }: { d: SettingsHostDecl; b: SettingsHostBinding; go: Go;
+  set: "pad" | "keys"; k: number; disabled: boolean }) {
+  const long = b.long?.[set === "pad" ? k : 2 + k];
+  const hold = long ?? false;
+  const slot = set === "pad" ? BIND.padLong[k] : BIND.keysLong[k];
+  const word = hold ? t("Hold") : t("Press");
+  return (
+    <Button style={st.holdBox} label={`${d.label}: ${word}`} focusKey={`${d.key}:${set}Hold${k}`} disabled={disabled}
+      help={t(long === null ? WHEEL_HELP : HOLD_HELP[set])}
+      onPress={() => { if (long !== null) bindSlot(d, go, slot, hold ? 0 : 1); }}>
+      <HoldWords hold={hold} />
+    </Button>
+  );
+}
+
+/** A Press / Hold box's word, the box as wide as the longer of the two in any language (the other there unseen), so
+ *  every row's cells start where their neighbours' do. */
+function HoldWords({ hold }: { hold: boolean }) {
+  return (
+    <Column style={st.holdWords}>
+      <Text style={hold ? st.holdOn : st.holdOff} maxLines={1}>{hold ? t("Hold") : t("Press")}</Text>
+      <Text style={[st.holdOff, st.holdUnseen]} maxLines={1}>{hold ? t("Press") : t("Hold")}</Text>
+    </Column>
+  );
+}
+
+/** A stand-in for a Press / Hold box, for its width: disabled, so no key or pad goes to it. */
+const boxStandIn = () => <Button style={st.holdBox} label="" disabled><HoldWords hold={false} /></Button>;
+
+/** Where a control without rules has no box: one unseen, so its cells start where its neighbours' do. */
+const HoldSpacer = () => <Row style={st.holdSpacer}>{boxStandIn()}</Row>;
+
+/** The Bindings page's Game section's headings over its keys and its buttons, each over its cells (BindingHeads). */
+export function BindingsHeads() {
+  return <BindingHeads keyLabel={t("Keyboard")} padLabel={t("Controller")} keyBefore={boxStandIn()}
+    padBefore={boxStandIn()} more wide fit />;
+}
+
 /** A binding's own page's address (bindingOf): its … opens it. */
 const bindingPage = (binding: string, label: string): Parameters<Go>[0] =>
   ({ kind: "open", id: `binding:${binding}`, label });
@@ -376,10 +440,20 @@ function BindingRow({ d, s, go, focus }: RowProps) {
   if (!b)
     return null;
   const disabled = s.fixed || s.locked !== "";
+  // (a button's: a Press / Hold box before its key and its button, and a combo in each, BindingHeads over them; another
+  //  player's control none of them (their rules are player 1's alone), and no key)
+  const rules = b.long !== null;
+  const theirs = playerOf(d.key) > 1;
   return (
     <KitBindingRow label={d.label} {...n64Note(d.key, d.label)} focusKey={d.key} autoFocus={focus} help={helpOf(d, s)}
-      disabled={disabled} keyValue={b.keys?.[0]} padValue={b.pad?.[0] ?? ""} pad="one" ways={takesWays(d.key)} padOff={!b.pad}
-      player={playerOf(d.key)}
+      disabled={disabled} keyValue={b.keys ? comboText(b.keys[0] ?? "", b.keysWith?.[0]) : undefined}
+      padValue={comboText(b.pad?.[0] ?? "", b.padWith?.[0])} pad="one" ways={takesWays(d.key)} padOff={!b.pad}
+      player={playerOf(d.key)} combo={rules} padNameOf={padNameOf(b)} keyHeldHelp={(h) => t(HELD_HELP.keys, [h])}
+      padHeldHelp={(h) => t(HELD_HELP.pad, [h])}
+      keyBefore={rules ? <HoldBox d={d} b={b} go={go} set="keys" k={0} disabled={disabled} /> : <HoldSpacer />}
+      padBefore={theirs ? undefined
+        : rules && b.pad ? <HoldBox d={d} b={b} go={go} set="pad" k={0} disabled={disabled} /> : <HoldSpacer />}
+      wide={theirs ? undefined : true} fit
       onKey={(name) => bindSlot(d, go, BIND.keys[0], name === "" ? null : name)}
       onPad={(name) => bindSlot(d, go, BIND.pad[0], name === "" ? null : name)}
       onReset={() => press(d, go)} onMore={() => go(bindingPage(d.key, d.label))} moreLabel={`${d.label}: ${t("More")}`} />
@@ -389,10 +463,10 @@ function BindingRow({ d, s, go, focus }: RowProps) {
 /** A keybind row (a menu shortcut, a Longshot mod's key): its key and its controller's button or chord, the
  *  controller's own buttons held together (Start, then A: `plus+a`); Delete puts its default back; its … its own page
  *  (Clear, Reset). */
-function KeybindRow({ d, s, go, focus }: RowProps) {
+function KeybindRow({ d, s, go, focus, fit }: RowProps) {
   const disabled = s.fixed || s.locked !== "";
   return (
-    <KitBindingRow label={d.label} focusKey={d.key} autoFocus={focus} help={helpOf(d, s)} disabled={disabled}
+    <KitBindingRow label={d.label} focusKey={d.key} autoFocus={focus} help={helpOf(d, s)} disabled={disabled} fit={fit}
       keyValue={s.text} padValue={s.pad ?? ""} padOff={s.pad === undefined}
       onKey={(name) => { if (takesKey(d.key, name)) settle(d.key, host.putText(d.key, name)); }}
       onPad={(name) => settle(d.key, host.putPad(d.key, name))}
@@ -449,6 +523,7 @@ function ControlPage({ d, s, go }: { d: SettingsHostDecl; s: SettingsHostRow; go
     return null;
   const disabled = s.fixed || s.locked !== "";
   const onText = b.toggle === null ? "" : host.texts(d.key, [bindValue(BIND.toggle, 1)])[0] ?? "";
+  const rules = b.long !== null;
   const reset = () => press(d, go);
   const clear = () => {
     for (const slot of [...(b.keys ? BIND.keys : []), ...(b.pad ? BIND.pad : [])])
@@ -457,22 +532,34 @@ function ControlPage({ d, s, go }: { d: SettingsHostDecl; s: SettingsHostRow; go
   return (
     <>
       {b.keys ? (
-        <Field label={t("Keys")}>
-          {BIND.keys.map((slot, k) => (
-            <Keybind key={`key${slot}`} style={st.bindInput} label={`${d.label}: ${t("Keys")}`} focusKey={`${d.key}:key${slot}`}
-              autoFocus={k === 0 ? true : undefined} wheel disabled={disabled} value={b.keys?.[k] ?? ""} onReset={reset}
-              onChange={(name) => bindSlot(d, go, slot, name === "" ? null : name)} />
-          ))}
+        <Field label={t("Keys")} wide={rules}>
+          <Row style={st.bindSlots}>
+            {BIND.keys.map((slot, k) => (
+              <Row key={`key${slot}`} style={st.bindSlot}>
+                {rules ? <HoldBox d={d} b={b} go={go} set="keys" k={k} disabled={disabled} /> : null}
+                <Keybind style={st.bindCell} label={`${d.label}: ${t("Keys")}`} focusKey={`${d.key}:key${slot}`}
+                  autoFocus={k === 0 ? true : undefined} wheel disabled={disabled} combo={rules}
+                  heldHelp={(h) => t(HELD_HELP.keys, [h])} value={comboText(b.keys?.[k] ?? "", b.keysWith?.[k])}
+                  onReset={reset} onChange={(name) => bindSlot(d, go, slot, name === "" ? null : name)} />
+              </Row>
+            ))}
+          </Row>
         </Field>
       ) : null}
       {b.pad ? (
-        <Field label={t("Buttons")}>
-          {BIND.pad.map((slot, k) => (
-            <Keybind key={`pad${slot}`} style={st.bindInput} label={`${d.label}: ${t("Buttons")}`} focusKey={`${d.key}:pad${slot}`}
-              autoFocus={!b.keys && k === 0 ? true : undefined} player={playerOf(d.key)}
-              pad="one" ways={takesWays(d.key)} disabled={disabled} value={b.pad?.[k] ?? ""} onReset={reset}
-              onChange={(name) => bindSlot(d, go, slot, name === "" ? null : name)} />
-          ))}
+        <Field label={t("Buttons")} wide={rules}>
+          <Row style={st.bindSlots}>
+            {BIND.pad.map((slot, k) => (
+              <Row key={`pad${slot}`} style={st.bindSlot}>
+                {rules ? <HoldBox d={d} b={b} go={go} set="pad" k={k} disabled={disabled} /> : null}
+                <Keybind style={st.bindCell} label={`${d.label}: ${t("Buttons")}`} focusKey={`${d.key}:pad${slot}`}
+                  autoFocus={!b.keys && k === 0 ? true : undefined} player={playerOf(d.key)} pad="one"
+                  ways={takesWays(d.key)} disabled={disabled} combo={rules} nameOf={padNameOf(b)}
+                  heldHelp={(h) => t(HELD_HELP.pad, [h])} value={comboText(b.pad?.[k] ?? "", b.padWith?.[k])}
+                  onReset={reset} onChange={(name) => bindSlot(d, go, slot, name === "" ? null : name)} />
+              </Row>
+            ))}
+          </Row>
         </Field>
       ) : null}
       {b.toggle !== null ? (
@@ -542,14 +629,14 @@ function ModBindings({ go, skip }: { go: Go; skip: ReadonlySet<string> }) {
         // (the row's keys: this one, and the kit's with `:pad` and `:more` after it)
         const focus = fitKey(at, ":more");
         return k.setting ? (
-          <KitBindingRow key={at} label={label} focusKey={focus} help={help} disabled={!writable}
+          <KitBindingRow key={at} label={label} focusKey={focus} help={help} disabled={!writable} fit
             wheel={takesWheel(k.action)} keyValue={k.key ?? ""} padValue={k.pad ?? ""}
             onKey={(key) => editModKey(tab, k.modId, k.action, key === "" ? null : key, k.pad)}
             onPad={(pad) => editModKey(tab, k.modId, k.action, k.key, pad === "" ? null : pad)}
             onMore={() => go(bindingPage(at, label))} moreLabel={`${label}${more}`} />
         ) : (
           <KitBindingRow key={at} label={label} focusKey={focus} help={help} keyValue={k.key ?? ""}
-            padValue={k.pad ?? ""} keyOff padOff warn={k.clashes.length > 0} />
+            padValue={k.pad ?? ""} keyOff padOff warn={k.clashes.length > 0} fit />
         );
       })}
       {parts > 1 ? (
@@ -854,11 +941,11 @@ function NoRecordings({ d }: { d: SettingsHostDecl }) {
 }
 
 /** A row's line: its row (useRow), drawn again only when that row changed or its declaration did. */
-function RowLineOf({ d, go, hasDlss, focus, custom, customFocus }: { d: SettingsHostDecl; go: Go;
-  hasDlss?: boolean; focus?: true; custom?: SettingsHostDecl; customFocus?: true }): UiNode {
+function RowLineOf({ d, go, hasDlss, focus, custom, customFocus, fit }: { d: SettingsHostDecl; go: Go;
+  hasDlss?: boolean; focus?: true; custom?: SettingsHostDecl; customFocus?: true; fit?: true }): UiNode {
   const s = rowState(d, useRow(d.key));
   return s ? <SettingLine d={d} s={s} go={go} hasDlss={hasDlss} focus={focus} custom={custom}
-    customFocus={customFocus} /> : null;
+    customFocus={customFocus} fit={fit} /> : null;
 }
 const RowLine = memo(RowLineOf);
 
@@ -871,6 +958,9 @@ const own = styles({
   n64Letter: { size: { width: 18 }, textAlign: "center", flexShrink: 0 },
 });
 
+/** The Bindings page (layout.ts): its keybinds' lines as its game controls' (RowProps' `fit`). */
+const BINDINGS_PAGE = "controls_page";
+
 /** A page's rows, its headings made sections; a section with no row shown is left out. Laid out again only when
  *  `layout` (what of the rows is shown: the menu's useRows), `up` (which mods its links show with run: shared.ts
  *  modsNow) or the microphone test changed; each line reads its own row. */
@@ -878,12 +968,13 @@ function PageRowsOf({ decls, page, go, target }: { decls: readonly SettingsHostD
   page: string; go: Go; target?: string }) {
   const out: UiNode[] = [];
   let section: UiNode[] | null = null;
-  let title = "";
+  let title = "", heading = "";
   let wanted = false;   // (the section holds the row a search led to: opened if shut)
   const flush = () => {
     if (section?.length) {
       out.push(
         <Section key={`@section:${title}`} id={`${page}:${title}`} title={title} reveal={wanted}
+          heads={heading === "bindings" && page === BINDINGS_PAGE ? <BindingsHeads /> : undefined}
           style={out.length === 0 ? own.firstSection : undefined}>{section}</Section>);
     }
     section = null;
@@ -900,6 +991,7 @@ function PageRowsOf({ decls, page, go, target }: { decls: readonly SettingsHostD
       flush();
       section = [];
       title = l.heading.label;
+      heading = l.heading.key;
       continue;
     }
     const key = l.row.key;
@@ -921,7 +1013,7 @@ function PageRowsOf({ decls, page, go, target }: { decls: readonly SettingsHostD
       : ours === "fixed_keys" ? <Note key={key} tone="muted" style={st.line}>{l.row.label}</Note>
       : <RowLine key={key} d={l.row} go={go} hasDlss={hasDlss} focus={focus}
         custom={key === OUTPUT_RES ? decls.find((x) => x.key === CUSTOM_OUTPUT_SIZE && !playersRow(x)) : undefined}
-        customFocus={customFocus} />;
+        customFocus={customFocus} fit={page === BINDINGS_PAGE ? true : undefined} />;
     (section ?? out).push(line);
   }
   flush();

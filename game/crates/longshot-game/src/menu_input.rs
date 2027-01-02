@@ -186,6 +186,7 @@ pub(crate) fn input(inp: &mut Input, width: u32, height: u32) -> (f32, f32, f32)
         inp.pad_faces = Some(faces);
     }
     inp.pad_lost = p.pad_lost;
+    inp.keys_down = p.keys_down;
     let (a, b) = pad.game;
     inp.set_playstation_action_buttons(a, b, menu::compact_button(false, a, b));
     inp.prompt_icons = prompt_icons(host::prompts_face());

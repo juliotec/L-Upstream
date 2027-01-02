@@ -563,3 +563,571 @@ fn a_games_own_keys_stand_in_for_the_named_controls_alone() {
     assert_eq!((keys[R], keys[Y]), ([b'R', vk::LBUTTON], [b'V', 0]));
     assert!((0..N).filter(|i| ![R, Y].contains(i)).all(|i| keys[i] == KEY_DEFAULT[i]));
 }
+
+// ---- Hold and button combos: the rules beside a slot's input, and the host's reads (press.rs) ----
+
+use super::press::{GAP_TICKS, LONG_TICKS, Mode, Press, TAP_TICKS};
+
+/// The gamepad's shoulder inputs (`HOS_PAD_*`): L and R's, ZL's and ZR's by default.
+const SHOULDER_L: i32 = 9;
+const TRIGGER_L: i32 = 15;
+const TRIGGER_R: i32 = 16;
+const WEST: i32 = pad::WEST;
+
+fn long() -> Rule {
+    Rule { with: None, long: true }
+}
+
+fn with(input: i32) -> Rule {
+    Rule { with: u8::try_from(input).ok(), long: false }
+}
+
+fn bit(i: usize) -> u64 {
+    1 << i
+}
+
+#[test]
+fn a_file_without_rules_writes_no_rule_lines_and_its_input_lines_as_before() {
+    let t = Table::default();
+    assert!(!t.ruled());
+    assert!(
+        t.lines().iter().filter(|(k, _)| k.starts_with("with_") || k.starts_with("long_")).all(|(_, v)| v.is_empty()),
+        "no line for a control with no rule: a file stays byte for byte as it was"
+    );
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, X, 0, with(TRIGGER_L), 0).0);
+    let lines = t.lines();
+    let line = |k: &str| lines.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    assert_eq!(line("pad_x"), Some("3"), "the input's own line is as an older build reads it (atoi)");
+    assert_eq!(line("with_x"), Some("15,-1,0,0"));
+    assert_eq!(line("long_x"), Some("0,0,0,0"));
+    assert_eq!(line("with_a"), Some(""));
+    assert_eq!(restarted(&t), t, "the rule over a restart");
+}
+
+#[test]
+fn rules_are_read_from_their_lines_where_they_mean_something() {
+    let t = file("with_x=15,-1,16,0\nlong_x=0,1,0,1\nlong_a=1,1,1,1\nwith_b=0,0,0,0\nwith_walk=1,1,1,1\nlong_ls=1\n");
+    assert_eq!(t.rule(Set::Pad, X, 0), with(TRIGGER_L));
+    assert_eq!(t.rule(Set::Key, X, 0), with(16), "a key's modifier is its code: 16 Shift");
+    assert_eq!(t.rule(Set::Pad, X, 1), long(), "a rule on an empty slot waits for its input");
+    assert_eq!(t.rule(Set::Key, X, 1), long());
+    assert_eq!((t.rule(Set::Pad, A, 0), t.rule(Set::Key, A, 0), t.rule(Set::Pad, A, 1)), (long(), long(), long()));
+    assert_eq!(t.rule(Set::Pad, B, 0), Rule::default(), "B's own input as its modifier is none");
+    assert_eq!(t.rule(Set::Key, WALK, 0), Rule::default(), "Walk takes no rules");
+    assert_eq!(t.rule(Set::Pad, LS, 0), long(), "a short line: the slots it names");
+}
+
+#[test]
+fn a_rebind_compares_the_input_the_modifier_and_the_mode_together() {
+    let mut t = Table::default();
+    assert_eq!(t.rebind(Set::Pad, X, 1, EAST, 0), (false, bit(A)), "A's press of its input");
+    // (Hold first, on X's empty slot, then A's input: a binding of its own, beside A's press)
+    assert_eq!(t.rebind_rule(Set::Pad, X, 1, long(), 0), (true, 0));
+    assert_eq!(t.rebind(Set::Pad, X, 1, EAST, 0), (true, 0), "a Hold of A's input is another binding");
+    assert_eq!((t.pad(A, 0), t.pad(X, 1), t.rule(Set::Pad, X, 1)), (EAST, EAST, long()));
+    // (another Hold of it is taken: asked first, then swapped)
+    assert!(t.rebind_rule(Set::Pad, Y, 0, long(), 0).0);
+    assert_eq!(t.rebind(Set::Pad, Y, 0, EAST, 0), (false, bit(X)));
+    assert!(t.rebind(Set::Pad, Y, 0, EAST, bit(X) | REBIND_SWAP).0);
+    assert_eq!((t.pad(X, 1), t.rule(Set::Pad, X, 1), t.pad(Y, 0)), (WEST, long(), EAST), "X has Y's old Hold");
+    // (a chord with ZL's trigger: its own binding, and the same chord again is taken)
+    assert!(t.rebind_rule(Set::Pad, B, 0, with(TRIGGER_L), 0).0);
+    assert_eq!((t.pad(B, 0), t.pad(ZL, 0)), (SOUTH, TRIGGER_L), "ZL keeps its own press of the trigger");
+    assert_eq!(t.rebind_rule(Set::Pad, R, 0, with(TRIGGER_L), REBIND_PROBE), (true, 0), "R's input with ZL: free");
+    assert!(t.rebind(Set::Pad, R, 0, SOUTH, 0).0, "R takes B's input, and the chord stays B's");
+    assert_eq!((t.pad(R, 0), t.pad(B, 0), t.rule(Set::Pad, B, 0)), (SOUTH, SOUTH, with(TRIGGER_L)));
+    assert_eq!(t.rebind_rule(Set::Pad, R, 0, with(TRIGGER_L), 0), (false, bit(B)), "R's chord is B's already");
+    // (a modifier is another input, of the same set)
+    assert_eq!(t.rebind_rule(Set::Pad, B, 0, with(SOUTH), 0), (false, 0));
+    assert_eq!(t.rebind_rule(Set::Pad, B, 0, with(PAD_N), 0), (false, 0));
+    assert_eq!(t.rebind_rule(Set::Key, A, 0, with(0x01), 0), (true, 0), "a mouse button can be a key's");
+}
+
+#[test]
+fn a_control_without_rules_shares_no_input_with_a_rule() {
+    // (Move forward's key goes down whatever is held with it: W with Shift is still W for it)
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Key, A, 0, with(SHIFT), 0).0);
+    assert_eq!(t.rebind(Set::Key, A, 0, key(b'W'), REBIND_ONE_KEY), (false, bit(MOVE_UP)));
+    assert_eq!(t.rebind_rule(Set::Pad, NOTE_L, 0, long(), 0), (false, 0), "the notes take no rules");
+    assert_eq!(t.rebind_rule(Set::Pad, HUD, 0, long(), 0), (false, 0), "nor does the HUD shortcut");
+    assert!(t.rebind_rule(Set::Pad, SPRINT, 0, long(), 0).0, "Sprint is a button: it does, for the input to come");
+    t.sprint_layout(true);
+    assert_eq!((t.pad(SPRINT, 0), t.rule(Set::Pad, SPRINT, 0)), (LSTICK, long()));
+}
+
+#[test]
+fn a_reset_and_the_defaults_clear_the_rules() {
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Key, A, 0, long(), 0).0);
+    assert!(t.ruled() && !t.is_default(A, false, false));
+    t.reset(A, false, false);
+    assert!(!t.ruled() && t.is_default(A, false, false));
+    assert!(t.rebind_rule(Set::Pad, B, 0, with(TRIGGER_L), 0).0);
+    t.reset_all(false);
+    assert_eq!(t, Table::default());
+    // (an input taken from a slot takes its rule with it: the same binding, Space held)
+    assert!(t.rebind_rule(Set::Key, X, 0, long(), 0).0);
+    assert!(t.rebind_rule(Set::Key, Y, 0, long(), 0).0);
+    t.set(Set::Key, Y, 0, key(b' '));
+    assert_eq!((t.key(X, 0), t.rule(Set::Key, X, 0)), (0, Rule::default()));
+}
+
+/// A host's reads of one set, the bindings of `t`, one read a tick unless told.
+struct Reads {
+    press: Press,
+    slots: Slots,
+    read: u32,
+}
+
+impl Reads {
+    fn new(set: Set, t: &Table) -> Self {
+        Self { press: Press::new(set), slots: *t.slots(), read: 0 }
+    }
+
+    /// One read at tick `now` with `inputs` held.
+    fn at(&mut self, now: i64, inputs: &[i32], mode: Mode) -> u64 {
+        let mut held = [0u64; 4];
+        for &c in inputs {
+            let c = usize::try_from(c).expect("an input");
+            held[c / 64] |= 1 << (c % 64);
+        }
+        self.read += 1;
+        self.press.step(&self.slots, &held, now, self.read, mode)
+    }
+
+    /// Reads at each tick of `ticks` with `inputs` held: the ticks at which `control`'s slot `slot` was down.
+    fn down(&mut self, ticks: std::ops::Range<i64>, inputs: &[i32], control: usize, slot: usize) -> Vec<i64> {
+        ticks.filter(|&n| self.at(n, inputs, Mode::Play) >> (2 * control + slot) & 1 != 0).collect()
+    }
+}
+
+#[test]
+fn a_binding_on_an_input_with_no_rule_follows_it() {
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, X, 0, long(), 0).0); // (a rule elsewhere: the host steps the reads)
+    let mut r = Reads::new(Set::Pad, &t);
+    assert_eq!(r.down(0..5, &[SOUTH], B, 0), [0, 1, 2, 3, 4], "B's press at once, the whole time");
+    assert_eq!(r.down(5..7, &[], B, 0), Vec::<i64>::new(), "and let go at once");
+}
+
+#[test]
+fn a_long_press_delays_the_short_press_to_its_release() {
+    // (A's input, East, as X's Hold)
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, X, 0, long(), 0).0);
+    assert!(t.rebind(Set::Pad, X, 0, EAST, 0).0);
+    let mut r = Reads::new(Set::Pad, &t);
+    assert!(r.down(0..10, &[EAST], A, 0).is_empty(), "A waits while East is down");
+    let short = r.down(10..30, &[], A, 0);
+    assert_eq!(short, (10..10 + TAP_TICKS).collect::<Vec<_>>(), "a short press: A at the release, for a tap");
+    let held = r.down(30..100, &[EAST], X, 0);
+    assert_eq!(held.first(), Some(&(30 + LONG_TICKS)), "held: X once the Hold is reached");
+    assert_eq!(held.len(), usize::try_from(100 - 30 - LONG_TICKS).expect("ticks"), "and X until let go");
+    assert!(r.down(100..110, &[], A, 0).is_empty(), "a Hold gives no short one");
+}
+
+#[test]
+fn a_waiting_input_pressed_again_at_once_keeps_its_tap() {
+    // (East waits, X's Hold there: let go, then pressed again a tick later, A's tap is still given in full)
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, X, 0, long(), 0).0);
+    assert!(t.rebind(Set::Pad, X, 0, EAST, 0).0);
+    let mut r = Reads::new(Set::Pad, &t);
+    assert!(r.down(0..5, &[EAST], A, 0).is_empty());
+    assert_eq!(r.down(5..6, &[], A, 0), [5], "the tap starts at the release");
+    let again = r.down(6..20, &[EAST], A, 0);
+    assert_eq!(again, (6..5 + TAP_TICKS).collect::<Vec<_>>(), "pressed again: the tap runs its course, no more");
+    assert_eq!(r.down(20..30, &[], A, 0), (20..20 + TAP_TICKS).collect::<Vec<_>>(), "the second press's own tap");
+}
+
+/// The runs of ticks in a row in `ticks`: each one's first and last.
+fn runs(ticks: &[i64]) -> Vec<(i64, i64)> {
+    let mut out: Vec<(i64, i64)> = Vec::new();
+    for &n in ticks {
+        match out.last_mut() {
+            Some((_, last)) if *last + 1 == n => *last = n,
+            _ => out.push((n, n)),
+        }
+    }
+    out
+}
+
+#[test]
+fn quick_presses_of_a_waiting_input_are_each_their_own() {
+    // (East waits, X's Hold there. A game that counts presses, 30 reads a second, must see A down two ticks at least for
+    //  each, and up two at least between them)
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, X, 0, long(), 0).0);
+    assert!(t.rebind(Set::Pad, X, 0, EAST, 0).0);
+    // (A's presses with East let go at each tick of `releases`, pressed a tick before)
+    let presses = |releases: &[i64]| {
+        let mut r = Reads::new(Set::Pad, &t);
+        let seen: Vec<i64> = (0..releases[releases.len() - 1] + 30)
+            .filter(|n| {
+                let held: &[i32] = if releases.contains(&(n + 1)) { &[EAST] } else { &[] };
+                r.at(*n, held, Mode::Play) >> (2 * A) & 1 != 0
+            })
+            .collect();
+        runs(&seen)
+    };
+    assert_eq!(presses(&[2]), [(2, 1 + TAP_TICKS)], "one press: a tap from its release");
+    // (the second let go while the first is given, on the tick it ends, in the gap after it, and later)
+    for second in 4..=14 {
+        let seen = presses(&[2, second]);
+        let [(first, end), (start, last)] = seen[..] else {
+            panic!("let go at 2 and {second}: two presses, seen {seen:?}")
+        };
+        assert!(first == 2 && end > first, "let go at 2 and {second}: the first at once, two ticks at least: {seen:?}");
+        assert!(start - end > GAP_TICKS, "let go at 2 and {second}: up {GAP_TICKS} ticks at least between: {seen:?}");
+        assert!((second..=second + GAP_TICKS).contains(&start), "let go at {second}: then, or a gap later: {seen:?}");
+        assert_eq!(last - start + 1, TAP_TICKS, "let go at {second}: a whole tap: {seen:?}");
+    }
+    // (ten in a row, 15 a second: the quickest a game at 30 reads a second can be given)
+    let ten: Vec<i64> = (0..10).map(|i| 2 + 4 * i).collect();
+    let seen = presses(&ten);
+    assert_eq!(seen.len(), 10, "ten presses: {seen:?}");
+    assert!(
+        seen.iter().all(|(from, to)| to > from) && seen.windows(2).all(|w| w[1].0 - w[0].1 > GAP_TICKS),
+        "{seen:?}"
+    );
+    // (quicker than that, a turbo button's 30 a second: every other one is given, and the last)
+    let turbo: Vec<i64> = (0..20).map(|i| 2 + 2 * i).collect();
+    let seen = presses(&turbo);
+    assert_eq!(seen.len(), 11, "twenty presses at 30 a second: {seen:?}");
+    assert!(
+        seen.iter().all(|(from, to)| to > from) && seen.windows(2).all(|w| w[1].0 - w[0].1 > GAP_TICKS),
+        "{seen:?}"
+    );
+    // (several reads in one tick: the first tap ended at tick 8, East pressed in a later read of it and let go at 9)
+    let mut r = Reads::new(Set::Pad, &t);
+    let mut seen = r.down(1..2, &[EAST], A, 0);
+    seen.extend(r.down(2..9, &[], A, 0));
+    seen.extend(r.down(8..9, &[EAST], A, 0));
+    seen.extend(r.down(9..30, &[], A, 0));
+    assert_eq!(runs(&seen), [(2, 7), (10, 9 + TAP_TICKS)], "up at ticks 8 and 9");
+}
+
+#[test]
+fn the_mouse_wheel_takes_no_hold_whichever_is_set_first() {
+    let wheel = 0x0E;
+    // (the wheel first: Hold is refused, and the slot stays Press)
+    let mut t = Table::default();
+    assert!(t.rebind(Set::Key, X, 0, wheel, REBIND_ONE_KEY).0);
+    assert_eq!(
+        t.rebind_rule(Set::Key, X, 0, long(), 0),
+        (false, 0),
+        "Hold on the wheel is refused, no control asked about"
+    );
+    assert_eq!((t.key(X, 0), t.rule(Set::Key, X, 0)), (wheel, Rule::default()));
+    // (Hold first, on a slot with a key and on an empty one: the notch bound there is a press)
+    let mut t = Table::default();
+    t.set(Set::Key, X, 1, 0);
+    for slot in 0..2 {
+        assert!(t.rebind_rule(Set::Key, X, slot, long(), 0).0);
+        let code = wheel + i32::try_from(slot).expect("a slot");
+        assert!(t.rebind(Set::Key, X, slot, code, REBIND_ONE_KEY).0);
+        assert_eq!((t.key(X, slot), t.rule(Set::Key, X, slot)), (code, Rule::default()), "slot {slot}: Press");
+    }
+    assert_eq!(t.rebind_combo(Set::Key, Y, 0, wheel, long(), 0), (false, 0), "set together: refused");
+    // (a combo with the wheel pressed second is fine; the wheel held first is not)
+    assert!(t.rebind_combo(Set::Key, Y, 0, wheel, with(0x11), 0).0, "Ctrl held, then a notch");
+    assert!(!t.rebind_combo(Set::Key, Y, 1, 0x52, with(wheel), 0).0, "a notch held, then R");
+    // (a file that says so: read as Press, its modifier none)
+    let t = file("key_x=14,82\nlong_x=0,0,1,1\nwith_x=-1,-1,0,15\n");
+    assert_eq!((t.key(X, 0), t.rule(Set::Key, X, 0)), (wheel, Rule::default()));
+    assert_eq!((t.key(X, 1), t.rule(Set::Key, X, 1)), (82, long()), "R beside it keeps its Hold");
+    // (the same number is a gamepad's input too: its Hold is its own)
+    let mut t = Table::default();
+    assert!(t.rebind_combo(Set::Pad, X, 1, TRIGGER_L, long(), 0).0);
+    assert_eq!(t.rule(Set::Pad, X, 1), long());
+}
+
+#[test]
+fn a_game_hold_on_a_waiting_input_is_only_a_tap() {
+    // (R, the shield, on the left shoulder with a Hold of ZR there: R no longer holds; the Hold does)
+    let mut t = Table::default();
+    assert!(t.rebind(Set::Pad, R, 0, SHOULDER_L, bit(6)).0);
+    assert!(t.rebind_rule(Set::Pad, ZR, 0, long(), 0).0);
+    assert!(t.rebind(Set::Pad, ZR, 0, SHOULDER_L, 0).0);
+    let mut r = Reads::new(Set::Pad, &t);
+    let mut shield = r.down(0..90, &[SHOULDER_L], R, 0);
+    shield.extend(r.down(90..120, &[], R, 0));
+    assert!(shield.is_empty(), "held past the Hold: R is never given");
+    assert_eq!(r.down(120..125, &[SHOULDER_L], R, 0).len(), 0);
+    assert_eq!(r.down(125..140, &[], R, 0).len(), usize::try_from(TAP_TICKS).expect("ticks"), "tapped: R as a tap");
+}
+
+#[test]
+fn a_modifiers_own_press_waits_for_its_release_and_a_chord_uses_it() {
+    // (B on South with ZL's trigger held: the trigger is a modifier, so ZL's own press of it waits)
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, B, 0, with(TRIGGER_L), 0).0);
+    let mut r = Reads::new(Set::Pad, &t);
+    assert!(r.down(0..5, &[TRIGGER_L], ZL, 0).is_empty(), "ZL waits while its trigger is down");
+    assert_eq!(r.down(5..20, &[], ZL, 0).len(), usize::try_from(TAP_TICKS).expect("ticks"), "and comes at the release");
+    // (the chord: the trigger, then South)
+    assert!(r.at(20, &[TRIGGER_L], Mode::Play) == 0);
+    let chord: Vec<_> = (21..30).filter(|&n| r.at(n, &[TRIGGER_L, SOUTH], Mode::Play) & 1 << (2 * B) != 0).collect();
+    assert_eq!(chord.len(), 9, "B while South is down with the trigger held before it");
+    assert!(r.down(30..60, &[], ZL, 0).is_empty(), "a modifier used gives no press of its own");
+    // (South first, then the trigger: South's own press, which has no binding, and no chord)
+    assert!(r.at(60, &[SOUTH], Mode::Play) == 0);
+    assert!(r.down(61..70, &[SOUTH, TRIGGER_L], B, 0).is_empty(), "a modifier held after the input makes no chord");
+}
+
+#[test]
+fn a_chord_can_wait_for_a_long_press_too() {
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Key, X, 0, Rule { with: Some(0x10), long: true }, 0).0); // (Shift + Space, held)
+    assert!(t.rebind_rule(Set::Key, Y, 0, with(SHIFT), 0).0);
+    assert!(t.rebind(Set::Key, Y, 0, key(b' '), REBIND_ONE_KEY).0); // (Shift + Space, pressed)
+    let mut r = Reads::new(Set::Key, &t);
+    let (space, shift) = (key(b' '), SHIFT);
+    assert!(r.at(0, &[shift], Mode::Play) == 0);
+    assert!(r.down(1..10, &[shift, space], Y, 0).is_empty());
+    assert_eq!(r.down(10..20, &[shift], Y, 0).len(), usize::try_from(TAP_TICKS).expect("ticks"), "short: Y");
+    let x = r.down(20..80, &[shift, space], X, 0);
+    assert_eq!(x.first(), Some(&(20 + LONG_TICKS)), "long: X");
+    assert!(r.down(80..90, &[], B, 0).is_empty(), "Shift, used, never gives B (Shift is B's)");
+}
+
+#[test]
+fn the_ocarinas_notes_take_the_plain_bindings_at_once() {
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, X, 0, long(), 0).0);
+    assert!(t.rebind(Set::Pad, X, 0, EAST, 0).0);
+    let mut r = Reads::new(Set::Pad, &t);
+    let notes: Vec<_> = (0..50).filter(|&n| r.at(n, &[EAST], Mode::Notes) & 1 << (2 * A) != 0).collect();
+    assert_eq!(notes.len(), 50, "while the ocarina waits for a note, A at once and held: its note");
+    assert_eq!(r.at(50, &[EAST], Mode::Notes) & 1 << (2 * X), 0, "never the Hold");
+    assert!(r.down(51..120, &[EAST], X, 0).is_empty(), "the ocarina put away: East held, its Hold never follows");
+    assert!(r.down(120..130, &[], A, 0).is_empty(), "and its release gives no short press");
+}
+
+#[test]
+fn the_games_clock_times_the_presses_not_the_reads() {
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, X, 0, long(), 0).0);
+    assert!(t.rebind(Set::Pad, X, 0, EAST, 0).0);
+    // (two reads a tick, then one every third tick: the Hold at the same tick of the game's)
+    for every in [1, 3] {
+        let mut r = Reads::new(Set::Pad, &t);
+        let mut first = None;
+        for n in (0..60).step_by(every) {
+            for _ in 0..2 {
+                if r.at(n, &[EAST], Mode::Play) & 1 << (2 * X) != 0 {
+                    first = first.or(Some(n));
+                }
+            }
+        }
+        assert_eq!(first, Some(LONG_TICKS), "reads every {every} tick(s)");
+    }
+}
+
+#[test]
+fn after_the_menu_or_a_missed_read_what_is_held_waits_until_let_go() {
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, X, 0, long(), 0).0);
+    assert!(t.rebind(Set::Pad, X, 0, EAST, 0).0);
+    let mut r = Reads::new(Set::Pad, &t);
+    assert!(r.down(0..10, &[EAST], A, 0).is_empty());
+    assert_eq!(r.at(10, &[EAST], Mode::Away), 0, "the Insert menu has the inputs");
+    assert!(r.down(11..60, &[EAST], X, 0).is_empty(), "held through it: no Hold");
+    assert!(r.down(60..70, &[], A, 0).is_empty(), "and no short press at its release");
+    // (a read this set was not given: the window behind another one)
+    assert!(r.down(70..75, &[EAST], A, 0).is_empty());
+    r.read += 1;
+    assert!(r.down(75..80, &[], A, 0).is_empty(), "the release after a missed read gives nothing");
+    assert_eq!(r.down(80..85, &[SOUTH], B, 0).len(), 5, "a new press is the game's again");
+}
+
+#[test]
+fn sprint_on_a_waiting_input_is_given_at_its_release() {
+    let mut t = Table::default();
+    t.sprint_layout(true); // (Sprint on the left stick's press)
+    assert!(t.rebind_rule(Set::Pad, Y, 0, long(), 0).0);
+    assert!(t.rebind(Set::Pad, Y, 0, LSTICK, 0).0);
+    let mut r = Reads::new(Set::Pad, &t);
+    assert!(r.down(0..10, &[LSTICK], SPRINT, 0).is_empty(), "Sprint waits for the release");
+    assert_eq!(r.down(10..20, &[], SPRINT, 0).len(), usize::try_from(TAP_TICKS).expect("ticks"));
+    assert_eq!(r.down(20..60, &[LSTICK], Y, 0).len(), usize::try_from(40 - LONG_TICKS).expect("ticks"));
+}
+
+#[test]
+fn bindings_changed_start_the_reads_again() {
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, X, 0, long(), 0).0);
+    assert!(t.rebind(Set::Pad, X, 0, EAST, 0).0);
+    let mut r = Reads::new(Set::Pad, &t);
+    assert!(r.down(0..10, &[EAST], A, 0).is_empty());
+    assert!(t.rebind(Set::Pad, Y, 0, SOUTH, bit(B)).0);
+    r.slots = *t.slots();
+    assert!(r.down(10..60, &[EAST], X, 0).is_empty(), "held through the change: waits until let go");
+}
+
+#[test]
+fn a_button_with_only_a_rule_still_plays_its_note() {
+    // (X only as a Hold of the top button: the ocarina out, the top button plays X at once)
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, X, 0, long(), 0).0);
+    let mut r = Reads::new(Set::Pad, &t);
+    assert_ne!(r.at(0, &[NORTH], Mode::Notes) & 1 << (2 * X), 0);
+}
+
+#[test]
+fn a_note_on_a_hold_does_not_press_the_chord_that_puts_the_ocarina_away() {
+    // (A only as a Hold of the right button, and that button with the left stick's click is D-pad left, the ocarina's
+    //  shortcut: the ocarina out, the right button is A's note alone, not D-pad left too)
+    const DPAD_LEFT: usize = 12;
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, A, 0, long(), 0).0);
+    assert!(t.rebind_rule(Set::Pad, DPAD_LEFT, 0, with(LSTICK), 0).0);
+    assert!(t.rebind(Set::Pad, DPAD_LEFT, 0, EAST, 0).0);
+    let mut r = Reads::new(Set::Pad, &t);
+    for n in 0..50 {
+        assert_eq!(r.at(n, &[EAST], Mode::Notes), 1 << (2 * A), "tick {n}: A's note, and nothing that ends it");
+    }
+    // (that button with the shortcut alone: no note, and the ocarina stays out)
+    assert!(t.rebind(Set::Pad, A, 0, NORTH, bit(X)).0);
+    let mut r = Reads::new(Set::Pad, &t);
+    assert_eq!(r.at(0, &[EAST], Mode::Notes), 0, "the shortcut's second button alone: nothing");
+}
+
+#[test]
+fn an_input_held_through_the_ocarinas_wait_and_play_stays_down_on_every_tick() {
+    // (the song sheet's button, ZL with no rule, and one Hold elsewhere (Y's): held while the wait ends and begins
+    //  again (the sheet opens, the wait ends), ZL stays down while it is held, as with no rule at all)
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, Y, 0, long(), 0).0);
+    let mut r = Reads::new(Set::Pad, &t);
+    let mut seen = Vec::new();
+    for (ticks, mode) in [(0..20, Mode::Notes), (20..40, Mode::Play), (40..60, Mode::Notes), (60..80, Mode::Play)] {
+        for n in ticks {
+            seen.push((n, r.at(n, &[TRIGGER_L], mode)));
+        }
+    }
+    let wrong: Vec<_> = seen.iter().filter(|(_, got)| *got != 1 << (2 * ZL)).collect();
+    assert!(wrong.is_empty(), "expected ZL alone on each of ticks 0 to 79, seen otherwise at (tick, slots): {wrong:?}");
+    assert!(r.down(80..90, &[], ZL, 0).is_empty(), "let go: up at once");
+}
+
+#[test]
+fn zl_only_as_a_hold_still_opens_the_song_sheet_while_the_ocarina_waits() {
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, ZL, 0, long(), 0).0);
+    let mut r = Reads::new(Set::Pad, &t);
+    assert_eq!(r.at(0, &[TRIGGER_L], Mode::Notes), 1 << (2 * ZL), "the left trigger in the wait: ZL at once");
+}
+
+#[test]
+fn two_combos_on_one_button_play_one_note_the_one_whose_first_input_is_held() {
+    // (the left button is X with ZL held first and Y with ZR held first, and nothing alone)
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, Y, 0, with(TRIGGER_R), 0).0);
+    assert!(t.rebind_rule(Set::Pad, X, 0, with(TRIGGER_L), 0).0);
+    assert!(t.rebind(Set::Pad, X, 0, WEST, 0).0);
+    let notes = 1 << (2 * X) | 1 << (2 * Y);
+    let mut r = Reads::new(Set::Pad, &t);
+    assert_eq!(
+        r.at(0, &[TRIGGER_R, WEST], Mode::Notes) & notes,
+        1 << (2 * Y),
+        "ZR held, then the left button: Y alone"
+    );
+    assert_eq!(
+        r.at(1, &[TRIGGER_L, WEST], Mode::Notes) & notes,
+        1 << (2 * X),
+        "ZL held, then the left button: X alone"
+    );
+    assert_eq!(r.at(2, &[WEST], Mode::Notes) & notes, 1 << (2 * X), "neither held: one note, the first control's");
+}
+
+#[test]
+fn a_note_held_as_the_ocarinas_wait_ends_gives_that_note_alone_until_let_go() {
+    // (East is A and, held, X: the note A; held on as the song ends, A stays down as a plain button does, X's Hold does
+    //  not follow, and the release gives no short press of A)
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, X, 0, long(), 0).0);
+    assert!(t.rebind(Set::Pad, X, 0, EAST, 0).0);
+    let mut r = Reads::new(Set::Pad, &t);
+    for n in 0..10 {
+        assert_eq!(r.at(n, &[EAST], Mode::Notes), 1 << (2 * A), "tick {n}: the note");
+    }
+    for n in 10..100 {
+        assert_eq!(r.at(n, &[EAST], Mode::Play), 1 << (2 * A), "tick {n}: A held on, never X's Hold");
+    }
+    assert!(r.down(100..110, &[], A, 0).is_empty(), "let go: no short press");
+    let hold = 40 - usize::try_from(LONG_TICKS).expect("ticks");
+    assert_eq!(r.down(110..150, &[EAST], X, 0).len(), hold, "then a new press has its Hold");
+}
+
+#[test]
+fn b_held_as_it_puts_the_ocarina_away_stays_down_and_is_no_modifier() {
+    // (B on the bottom button, also the first of a combo for D-pad left with the right button: B held as the ocarina
+    //  goes away stays down as with no rule, and the right button pressed then is its own, A, not the combo)
+    const DPAD_LEFT: usize = 12;
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, DPAD_LEFT, 0, with(SOUTH), 0).0);
+    assert!(t.rebind(Set::Pad, DPAD_LEFT, 0, EAST, 0).0);
+    let mut r = Reads::new(Set::Pad, &t);
+    assert_eq!(r.at(0, &[SOUTH], Mode::Notes), 1 << (2 * B), "B in the wait: it puts the ocarina away");
+    for n in 1..20 {
+        assert_eq!(r.at(n, &[SOUTH], Mode::Play), 1 << (2 * B), "tick {n}: B held on");
+    }
+    for n in 20..30 {
+        let b_and_a = 1 << (2 * B) | 1 << (2 * A);
+        assert_eq!(r.at(n, &[SOUTH, EAST], Mode::Play), b_and_a, "tick {n}: B and A, not D-pad left");
+    }
+    assert!(r.down(30..40, &[], B, 0).is_empty(), "let go: B up, no short press");
+}
+
+#[test]
+fn a_clock_that_goes_back_starts_the_reads_again() {
+    // (the wall clock's ticks, then the game's, far lower: a tap must not last until the old tick)
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, X, 0, long(), 0).0);
+    assert!(t.rebind(Set::Pad, X, 0, EAST, 0).0);
+    let mut r = Reads::new(Set::Pad, &t);
+    let wall = 1_000_000;
+    assert!(r.down(wall..wall + 5, &[EAST], A, 0).is_empty());
+    assert_eq!(r.down(wall + 5..wall + 6, &[], A, 0), [wall + 5], "the tap begins");
+    assert!(r.down(100..110, &[], A, 0).is_empty(), "the game's clock: started again, the tap gone");
+}
+
+#[test]
+fn sprints_layout_moves_rules_with_the_inputs_it_moves() {
+    // (LS's second input, a paddle held long, becomes its first when Sprint takes the stick's press, and back)
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, LS, 1, long(), 0).0);
+    assert!(t.rebind(Set::Pad, LS, 1, PADDLE, 0).0);
+    t.sprint_layout(true);
+    assert_eq!((t.pad(LS, 0), t.rule(Set::Pad, LS, 0), t.rule(Set::Pad, LS, 1)), (PADDLE, long(), Rule::default()));
+    assert_eq!((t.pad(SPRINT, 0), t.rule(Set::Pad, SPRINT, 0)), (LSTICK, Rule::default()));
+    t.sprint_layout(false);
+    assert_eq!((t.pad(LS, 0), t.rule(Set::Pad, LS, 0)), (LSTICK, Rule::default()));
+    assert_eq!((t.pad(LS, 1), t.rule(Set::Pad, LS, 1)), (PADDLE, long()));
+    // (the stick's press held long on LS is the player's: Sprint leaves it)
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, LS, 0, long(), 0).0);
+    t.sprint_layout(true);
+    assert_eq!((t.pad(SPRINT, 0), t.pad(LS, 0)), (-1, LSTICK));
+    // (Shift held first for E is in use: Sprint takes no Shift, which would make it wait)
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Key, A, 0, with(SHIFT), 0).0);
+    t.set(Set::Key, B, 0, key(b'G'));
+    t.sprint_layout(true);
+    assert_eq!(t.key(SPRINT, 0), 0);
+}
+
+#[test]
+fn a_rule_waiting_for_its_input_changes_nothing_yet() {
+    let mut t = Table::default();
+    assert!(t.rebind_rule(Set::Pad, X, 1, long(), 0).0);
+    assert!(!t.ruled(), "no input in the slot: the host reads as before");
+    assert_eq!(file("with_x=,,16,0\n").rule(Set::Pad, X, 0), Rule::default(), "an empty field is no modifier");
+    // (a slot's input chosen as its own modifier: the modifier goes)
+    assert!(t.rebind_rule(Set::Pad, B, 0, with(TRIGGER_L), 0).0);
+    assert!(t.rebind(Set::Pad, B, 0, TRIGGER_L, bit(ZL)).0);
+    assert_eq!((t.pad(B, 0), t.rule(Set::Pad, B, 0)), (TRIGGER_L, Rule::default()));
+}

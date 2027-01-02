@@ -364,7 +364,8 @@ const KEYS_ONLY = new Set(["menu_shortcut", "command_palette_key", "fast_forward
 export const takesKey = (row: string, name: string): boolean => !(KEYS_ONLY.has(row) && name.startsWith("Mouse"));
 
 /** A binding's slots and values (settings_host bind: host-sys bindings::slot). */
-export const BIND = { pad: [0, 1], keys: [2, 3], toggle: 4 } as const;
+export const BIND = { pad: [0, 1], keys: [2, 3], toggle: 4, padLong: [5, 6], keysLong: [7, 8], padWith: [9, 10],
+  keysWith: [11, 12] } as const;
 /** The value that binds code to slot (null clears it), as the renderer's texts name an input. */
 export const bindValue = (slot: number, code: number | null): number => (slot << 16) | (code ?? 0xffff);
 

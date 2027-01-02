@@ -17,6 +17,21 @@ export const st = styles({
   bindLabel: { flexGrow: 1, flexShrink: 0, maxSize: { width: "50%" } },
   /** A binding's Choice or Keybind: gives way to its label. */
   bindInput: { flexShrink: 1, minSize: { width: 0 } },
+  /** A binding's own page's line of two slots, each its Press / Hold box and its Keybind, halves of the room. */
+  bindSlots: { flexGrow: 1, gap: "$space.2", minSize: { width: 0 } },
+  bindSlot: { flexGrow: 1, flexBasis: 0, gap: "$space.2", alignItems: "center", minSize: { width: 0 } },
+  bindCell: { flexGrow: 1, flexShrink: 1, minSize: { width: 0 }, overflow: "clip" },
+  /** A binding's slot's Press / Hold box: one width, its word in the middle; Hold in the green. */
+  holdBox: {
+    flexShrink: 0, alignSelf: "stretch", minSize: { width: 0, height: 0 }, justifyContent: "center", alignItems: "center",
+    padding: { left: "$space.2", right: "$space.2", top: 0, bottom: 0 },
+  },
+  /** A row without rules: an unseen box where the others have theirs, so its cells start where theirs do. */
+  holdSpacer: { flexShrink: 0, opacity: 0 },
+  holdWords: { alignItems: "center", justifyContent: "center", gap: 0 },
+  holdUnseen: { size: { height: 0 }, opacity: 0, overflow: "clip" },
+  holdOff: { color: "$muted", fontWeight: "bold", textWrapMode: "noWrap" },
+  holdOn: { color: "$good", fontWeight: "bold", textWrapMode: "noWrap" },
   fogSlider: { flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
   fogValue: { minSize: { width: 112 }, flexShrink: 0, color: "$ink" },
   /** Controller sync: compact full-width slider over a small full-width label so long phrases never clip. */

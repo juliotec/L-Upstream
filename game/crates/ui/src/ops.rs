@@ -163,6 +163,8 @@ pub mod want {
     pub const REORDER: u32 = 16384;
     /// `onGrab` (such a Box: which item is held).
     pub const GRAB: u32 = 32768;
+    /// `onHeld` (a combo Keybind: the first input held while it listens, `""` none).
+    pub const HELD: u32 = 65536;
 }
 
 /// Where a root is shown.
@@ -458,6 +460,9 @@ pub struct NodeProps {
     pub ways: bool,
     /// Whose controller a pad Keybind listens to (`player`, 1 to 8): from 0, player 1.
     pub player: u8,
+    /// A Keybind that takes a button combo (`combo`): one input, or one held and a second pressed with it (its value
+    /// `first+second`, the first its modifier). A key Keybind's or a one-input pad Keybind's: a game control's.
+    pub combo: bool,
     pub placeholder: Option<Arc<str>>,
     pub max_length: Option<u32>,
     pub multiline: bool,
@@ -822,6 +827,8 @@ fn handler(k: &str) -> Option<(u32, Option<&'static [Kind]>)> {
         // (a Box: a list the player puts in order, its children the items; and which of them is held)
         "onReorder" => (want::REORDER, Some(&[K::Box])),
         "onGrab" => (want::GRAB, Some(&[K::Box])),
+        // (a combo Keybind listening: the input held first, which a second pressed with it makes a combo)
+        "onHeld" => (want::HELD, Some(&[K::Keybind])),
         _ => return None,
     })
 }
@@ -1049,6 +1056,7 @@ impl NodeProps {
                 "wheel" => self.wheel = flag(&[K::Keybind])?,
                 "ways" => self.ways = flag(&[K::Keybind])?,
                 "player" => self.player = int_of(&[K::Keybind], 1, 8)?.map_or(0, |n| n as u8 - 1),
+                "combo" => self.combo = flag(&[K::Keybind])?,
                 "placeholder" => self.placeholder = text_of(&[K::TextInput], 1024)?,
                 "maxLength" => self.max_length = int_of(&[K::TextInput], 1, caps::TEXT_BYTES as u32)?,
                 "multiline" => self.multiline = flag(&[K::TextInput])?,

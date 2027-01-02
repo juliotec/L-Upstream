@@ -418,8 +418,8 @@ pub fn set_recordings(a: &J) -> Result<J, String> {
     Ok(J::Null)
 }
 
-/// `game.menu.setBinding(key, { pad?: [code, code], keys?: [vk, vk], isDefault? })`: a control's inputs as the host
-/// holds them (`host_sys::bindings`).
+/// `game.menu.setBinding(key, { pad?: [code, code], keys?: [vk, vk], with?: [pad, pad, key, key], long?: [b, b, b, b],
+/// isDefault? })`: a control's inputs and their rules as the host holds them (`host_sys::bindings`).
 pub fn set_binding(a: &J) -> Result<J, String> {
     bump();
     use host_sys::bindings::{Set, fake};
@@ -431,6 +431,11 @@ pub fn set_binding(a: &J) -> Result<J, String> {
         for slot in 0..2 {
             let code = b.get(field).and_then(|l| l.get(slot)).and_then(J::as_i64).and_then(|n| i32::try_from(n).ok());
             fake::bind(set, button, i32::try_from(slot).unwrap_or(0), code.unwrap_or(none));
+            // (each slot's rule: its modifier and Hold, the gamepad's two then the keys')
+            let at = slot + if set == Set::Key { 2 } else { 0 };
+            let with = b.get("with").and_then(|l| l.get(at)).and_then(J::as_i64).and_then(|n| i32::try_from(n).ok());
+            let long = b.get("long").and_then(|l| l.get(at)).and_then(J::as_bool).unwrap_or(false);
+            fake::rule(set, button, i32::try_from(slot).unwrap_or(0), with.unwrap_or(none), long);
         }
     }
     fake::set_default(button, b.get("isDefault").and_then(J::as_bool).unwrap_or(true));

@@ -149,6 +149,10 @@ pub mod out {
     pub const LEAVES_PAD: u32 = 8192;
     /// With [`LISTENS_PAD`]: whose controller the Keybind listens to (its `player`), from this bit: 0 player 1, to 7.
     pub const LISTENS_PLAYER_SHIFT: u32 = 16;
+    /// A key Keybind records a button combo, or the two keys of one just recorded are still down: the host gives the
+    /// keys held ([`super::Input::keys_down`]), which say whether the first is still held, and when both are let go.
+    /// Every present while it holds.
+    pub const KEYS_HELD: u32 = 16384;
 }
 
 /// `LS_UI_CURSOR_*`: the system cursor's shape the UI asks for ([`Output::cursor`]): what a click on what is under the
@@ -623,6 +627,9 @@ pub struct Input {
     pub prompt_icons: Option<Arc<PromptIcons>>,
     /// Keys pressed, virtual-key codes.
     pub keys: Vec<u16>,
+    /// The keys held now, a bit each by virtual-key code (`vk >> 6` the word): only while the UI asks
+    /// ([`out::KEYS_HELD`]), all up otherwise. Not the renderer's: the game fills it (`longshot-game` `menu_input.rs`).
+    pub keys_down: [u64; 4],
     /// The keys at a US keyboard's W, A, S, D, Q and R places, the Insert menu's moves and tabs (`Core::menu_keys`):
     /// the Keyboard layout's codes, where a letter key is its letter (Windows); 0 that letter.
     pub places: [u16; 6],

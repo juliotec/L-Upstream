@@ -425,9 +425,13 @@ declare module "longshot/ui" {
    *  `"rsDown"`, `"rsLeft"`, `"rsRight"`, which only an ocarina note takes), Delete clears it (""). Five seconds with
    *  no button pressed stops a pad one; with wheel, a notch of the wheel is a key too ("WheelUp", "WheelDown": for an
    *  action, which reads presses; a key read held never sees one). With pad, player
-   *  (1 to 8, 1 when left out) listens to that player's controllers alone. Its children are its look; they are `selected` while it waits. */
+   *  (1 to 8, 1 when left out) listens to that player's controllers alone. With combo (a key one, or a pad one of `"one"`: a game
+   *  control's), a button combo: the first input held, then a second pressed while it is held, gives `first+second` at
+   *  once (the first its modifier: `"zl+east"`, `"Ctrl+R"`), both doing nothing in the menu until let go; the first let
+   *  go alone gives it alone. onHeld meanwhile: the input held first (a pad's by its place's name, `"zl"`; a key's as
+   *  the player reads it, `"Left Ctrl"`), `""` once none is. Its children are its look; they are `selected` while it waits. */
   export function KeybindBase(props: InputProps & ChildrenProps & { value: string; pad?: boolean | "one"; wheel?: boolean;
-    ways?: boolean; player?: number; onChange?: (key: string) => void }): UiNode;
+    ways?: boolean; player?: number; combo?: boolean; onChange?: (key: string) => void; onHeld?: (input: string) => void }): UiNode;
   /** The behaviour of the kit's TextInput: its text, caret and selection drawn by the engine, its box its style's. A text field: typed in Rust (IME included); onChange as it is typed, onSubmit on Enter. */
   export function TextInputBase(props: InputProps & { value: string; placeholder?: string; maxLength?: number;
     multiline?: boolean; password?: boolean; takesTyping?: boolean; onChange?: (text: string) => void; onSubmit?: (text: string) => void }): UiNode;
@@ -775,9 +779,10 @@ declare module "longshot/ui/kit" {
    *  collapsible (default true): its title a row that shuts and opens it (Enter, A or a click, which leaves the focus
    *  where it was), a chevron at its end; its rows eased shut, and not there while it is (they cost nothing); shut stays
    *  shut for the session, by `id` or title. shut: shut at first, until the player opens it (this session). value: a
-   *  muted text on its title row, seen while it is shut (what it holds, what needs the player). */
+   *  muted text on its title row, seen while it is shut (what it holds, what needs the player). heads: column
+   *  headings on its title row (a collapsible one's), BindingHeads over its BindingRows. */
   export function Section(props: FlexProps & { title: string; rule?: boolean; collapsible?: boolean; id?: string;
-    shut?: boolean; value?: string; valueStyle?: StyleRef; reveal?: boolean }): UiNode;
+    shut?: boolean; value?: string; valueStyle?: StyleRef; reveal?: boolean; heads?: UiNode }): UiNode;
   /** A page: the room its surface gives it, whole, its children down (a Tabs filling it, or a PageBody). */
   export function Page(props: { style?: StyleRef; hints?: readonly Hint[]; banner?: boolean; children?: UiNode }): UiNode;
   /** A window's controller bar, as the Insert menu's own looks (the game draws that one for the menu alone): solid,
@@ -845,9 +850,12 @@ declare module "longshot/ui/kit" {
   export function chordLabel(text: string): string;
   /** A key (or with pad, a controller's button or chord, shown by chordLabel; `pad: "one"`, one input) the player
    *  binds: its name; "Press a key" or "Press a button" while it waits. With wheel, a notch of the wheel is a key too
-   *  (an action's). With pad, player (from 1) listens to that player's controllers alone. */
+   *  (an action's). With pad, player (from 1) listens to that player's controllers alone. With combo, a button combo
+   *  (KeybindBase's): the input held first shows before "Press a button", named by nameOf (else its label), and its help
+   *  is heldHelp's of that name meanwhile. */
   export function Keybind(props: InputProps & { value: string; pad?: boolean | "one"; wheel?: boolean; ways?: boolean;
-    player?: number; onChange?: (key: string) => void }): UiNode;
+    player?: number; combo?: boolean; nameOf?: (input: string) => string; heldHelp?: (held: string) => string;
+    onChange?: (key: string) => void }): UiNode;
   /** One binding on one line, as the Insert menu's Bindings page draws every one: its label, its keyboard key, its
    *  controller's button or chord (`pad: "one"`: one input), and with onMore a … button that opens the rest of it.
    *  Delete on a cell clears it, onReset puts the default back. Focus keys `focusKey` (the key's), `<focusKey>:pad`, `:more`; `keyOff`
@@ -855,12 +863,23 @@ declare module "longshot/ui/kit" {
    *  another binding: a cell with a Keybind says so in its help); `wheel` lets the key's cell take a notch of the wheel;
    *  `ways` lets the button's cell take a way of the right stick (an ocarina note's); `icon` is drawn in the label at
    *  `iconAt`, in place of its `iconSpan` characters there (Field's). With no keyValue there is no key's cell (another
-   *  player's control), and player is whose controller the button's cell listens to. */
+   *  player's control), and player is whose controller the button's cell listens to. `combo` lets each cell take a button combo (a
+   *  Keybind's), `padNameOf` names the button held first meanwhile; `keyBefore` and `padBefore` are drawn before each
+   *  cell (a game control's Press / Hold box), and `wide` gives its cells and boxes more of the line. A cell's text
+   *  too long for it goes on to a second line, after a combo's "+" first. `fit`: in a line narrower than the Insert
+   *  menu's headset panel (its card on a flat screen), its text at $text.small and its label on as many lines as it
+   *  needs. */
   export function BindingRow(props: { label: string; focusKey: string; help?: string; disabled?: boolean;
     autoFocus?: boolean; icon?: UiNode; iconAt?: number; iconSpan?: number; keyValue?: string; padValue: string; pad?: true | "one"; wheel?: boolean; ways?: boolean;
-    keyOff?: boolean; padOff?: boolean; player?: number;
-    warn?: boolean; moreLabel?: string; onKey?: (key: string) => void; onPad?: (pad: string) => void; onReset?: () => void;
+    keyOff?: boolean; padOff?: boolean; player?: number; combo?: boolean; padNameOf?: (input: string) => string; keyBefore?: UiNode;
+    padBefore?: UiNode; keyHeldHelp?: (held: string) => string; padHeldHelp?: (held: string) => string;
+    wide?: boolean; fit?: boolean; warn?: boolean; moreLabel?: string; onKey?: (key: string) => void; onPad?: (pad: string) => void; onReset?: () => void;
     onMore?: () => void; style?: StyleRef }): UiNode;
+  /** The headings over a list of BindingRows, for its Section's `heads`: `keyLabel` centred over the rows' keys,
+   *  `padLabel` over their buttons; `keyBefore`, `padBefore`, `more`, `wide` and `fit` as the rows have them (the
+   *  first three unseen here). */
+  export function BindingHeads(props: { keyLabel: string; padLabel: string; keyBefore?: UiNode; padBefore?: UiNode;
+    more?: boolean; wide?: boolean; fit?: boolean }): UiNode;
   /** A text field (typed in the engine, input methods included): onChange as it is typed, onSubmit on Enter. takesTyping:
    *  typed into for as long as its Window has the focus, whichever control the controller is on, and a new value shows as
    *  it is given: a field over a ScreenKeyboard, one a window. There the controller's Back takes the last character away
@@ -937,9 +956,12 @@ declare module "longshot/ui/kit" {
    *  bar of progress, a tint).
    *  icon: drawn in the label's line, between its first `iconAt` characters and the rest (its end when left out:
    *  "Note (L" icon ")" with iconAt 7), in place of the `iconSpan` characters there (none when left out: an icon that
-   *  draws its own, in a box of its own width); a row with no label has none. */
+   *  draws its own, in a box of its own width); a row with no label has none.
+   *  wide: the control more of the row (a binding's line, its label short); small with it, more still (BindingRow's
+   *  `fit`). wrap: the label on as many lines as it needs, not cut. onLayout: the row's size as it is laid out. */
   export function Field(props: { label?: string; icon?: UiNode; iconAt?: number; iconSpan?: number; style?: StyleRef;
-    compact?: boolean; enter?: boolean; behind?: UiNode; children?: UiNode }): UiNode;
+    compact?: boolean; wide?: boolean; small?: boolean; wrap?: boolean; enter?: boolean; behind?: UiNode;
+    onLayout?: (size: { width: number; height: number }) => void; children?: UiNode }): UiNode;
   /** A row that is a button, with a question first when it has a `confirm`: pressed, the question takes the row's place,
    *  with `cancel` (focused; Back presses it) and `label` as its yes, and gives the focus back after. onPress: pressed,
    *  and answered yes. The question goes when the row is disabled. */

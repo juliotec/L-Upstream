@@ -45,6 +45,42 @@ something, the site `player.doAction` has the game find nothing there while the 
 With none of them bound the game side is not asked. The control bridge, scripts and recordings give Switch buttons and
 pass these controls by, so testing them takes a controller or a keyboard.
 
+### Hold and button combos
+
+Each slot of a button's (the Switch's buttons and Sprint) has a rule beside its input: a **modifier**, another input of
+its set held first (a **button combo**: "L1 / LB + R1 / RB", "Ctrl + R"), and **Hold**. A binding is the three
+together, so a rebind's "is it taken?" compares them together (`binds::Table::rebind_combo`), and the settings host
+binds a combo whole (`settingsHost.bind` with `"zl+east"` or `"Ctrl+R"`: the modifier first). On the Bindings page
+each key and button has a Press / Hold box before it, and its Keybind records a combo (`combo`: the first input held
+shows "L1 / LB + Press a button", the second press locks it in at once, both doing nothing in the menu until let go,
+and the first let go alone is that input alone; a key Keybind asks the host for the keys held meanwhile,
+`out::KEYS_HELD`). A rule belongs to its slot: one set on a slot with no input waits for the input chosen next, and a
+slot whose input another control takes loses it. The mouse wheel (`binds::is_wheel`) takes no Hold and is no modifier: a
+notch is a press of 80 ms and never held, so Hold is refused on it, a notch bound to a slot with Hold makes the slot
+Press, and a file's is read as Press. The rules are the file's `with_<name>` and `long_<name>` lines,
+written only for a control with one: a file without rules stays as it was, and an older build reads its `pad_` and
+`key_` lines alone (two controls on one input both press there).
+
+With any rule on a slot with an input (`GameBinds.ruled`), `read_input` hands each read's inputs of each set to the
+game once (`game_binds_press`, [`binds::press`](../../../game/crates/binds/src/press.rs)) and takes back the slots
+down, for the Switch's buttons and Sprint; with none, nothing changes and nothing more is done. A press with a modifier
+held is a combo: its bindings with that modifier, and the modifier is used. An input with a Hold binding, or that is a
+modifier, waits: held half a second its Hold goes down until let go; let go before, and not used as a modifier, its
+plain press is given for 0.1 s (let go again soon after, the first ends and the next comes once the control has been up
+two ticks, so quick taps, to 15 a second, are each a press). So the plain press there comes at the release, and the game's holds on that input (the
+shield, Z-targeting, the spin attack, the bow, a held Hookshot's aim, Sprint) are a Hold's or a combo's to give. The
+HUD shortcut's inputs, the ocarina's and an In play control's are left out as for every control; while the ocarina
+waits for a note the rules stand aside: each input's bindings with no rule press at once (an input with none, its note:
+one of the ocarina's own buttons, ZL's song sheet among them, a combo whose first input is held before a Hold, a Hold
+before another combo), and an input held as the wait ends gives on what it gave there until let go, with no rule for
+that press (ZL's song sheet stays up while ZL is held, and does not bring the wait back).
+The timing is the game's clock (`hos_game_ticks`: the Per frame step's, as recordings count frames; before the step's
+hook is found, the wall clock's), so the same inputs at the same frames give the same controls. A read where the Insert
+menu has the input, one after a read that skipped the set (counted as the In play controls count theirs, `act_reads`:
+the window behind another, the Insert menu over the pads), new bindings and the clock going back start again: what is
+held waits until it is let go. The stick's and the camera's keys, Walk, the HUD shortcut, the In play controls and the
+notes take no rules.
+
 | Source | Code | Notes |
 |---|---|---|
 | SDL controllers | [`host/pad_sdl.c`](../../../host/pad_sdl.c) | Read by the builder (`build_core::pads`, SDL3 in the builder) for every start it makes, confined or not, over the pads slot; the game's own SDL opens none then, so no pad is read twice. Its own thread polls every 4 ms (on Linux, the window's thread). Also motion and rumble |

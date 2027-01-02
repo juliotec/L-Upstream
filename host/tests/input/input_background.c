@@ -32,7 +32,7 @@ uint32_t hos_hold_toggles(const LsSettings *s) { (void)s; return (uint32_t)setti
 #include "host/hold_toggle.h"
 #include "host/input_movie.h"   /* (MoviePad: npad_states hands each read to the input recording, host/input_movie.c) */
 static int toggle_flags, toggle_reset;
-static struct { unsigned sprint_resets; int sprint, sprint_toggle; } binds;
+static struct { unsigned sprint_resets; int sprint, sprint_toggle, ruled; } binds;
 static int controls_case, mouse_mode, native_free = 1, mouse_pointing;
 static int mouse_let_go, game_menu_mouse, side_binds, wheel_bind;   /* (the game's menus and the mouse's side buttons: menu_side_case) */
 static int hud_on_mouse, hud_toggles;   /* (the HUD key on the middle button; the toggles it made: menu_side_case) */
@@ -332,6 +332,13 @@ static GameMenuInput game_menu_input(uint64_t buttons, int playback, int cancel,
 #include "host/kmap_down.h"
 static void InterlockedExchange64(volatile LONG64 *p, LONG64 v) { *p = v; }
 #include "cut/input_pad_player.inc"
+/* (Hold and button combos: the rules' steps, spies giving back what ruled_case sets; the host's own part of them is
+   host/tests/input/bound_keys.c's, the rules game/crates/binds') */
+static uint32_t press_calls[2];
+static uint64_t press_raw, press_give[2];
+static uint64_t press_pads(uint64_t raw, int *sprint) { press_calls[0]++, press_raw = raw, *sprint = 0; return press_give[0]; }
+static uint64_t press_keys(int *sprint) { press_calls[1]++, *sprint = 0; return press_give[1]; }
+static uint64_t press_buttons(int set) { return set == HOS_BIND_KEY ? press_give[1] : 0; }   /* (the keys' last step) */
 #include "cut/input_hid_read.inc"
 static volatile LONG pad_left_raw[2];
 enum { GAME_PLAYERS = 8 };   /* (game.h; player_two.c checks the others' reads) */
@@ -1252,6 +1259,34 @@ static void frame_clock_case(const char *name) {
     CHECK(origin_logs == (wall ? 0 : 1));
 }
 
+/* (Hold and button combos) with a rule, the buttons of the pads and of the keys are the rules' alone (the pads' own
+   mapping and a key's press are not added beside them), each set stepped once a read, the pads with their inputs as the
+   game has them */
+static void ruled_case(void) {
+    const uint64_t a = 1ULL << B_A, y = 1ULL << B_Y;
+    front = controls_case = 1;
+    binds.ruled = 1;
+    pad_raw_game = 1ULL << HOS_PAD_EAST;
+    physical_buttons = 1ULL << B_B;   /* (the pads mapped as without a rule) */
+    held_keys['P'] = 1;               /* (X's key) */
+    press_give[0] = a, press_give[1] = y;
+    packet(a | y, 0, 0, 0);
+    CHECK(press_calls[0] == 1 && press_calls[1] == 1 && press_raw == pad_raw_game);
+    press_give[0] = press_give[1] = 0;
+    packet(0, 0, 0, 0);
+    CHECK(press_calls[0] == 2 && press_calls[1] == 2);
+    /* a recording's read, played or a recorded frame's later one: no step (read_input reads nothing for it, so act_reads,
+       the steps' count, does not move either) */
+    memset(&movie_pad, 0, sizeof movie_pad);
+    movie_active = 1, movie_read = MOVIE_REPEAT_PAD;
+    packet(0, 0, 0, 0);
+    CHECK(press_calls[0] == 2 && press_calls[1] == 2);
+    movie_read = MOVIE_PLAY_PAD;
+    packet(0, 0, 0, 0);
+    CHECK(press_calls[0] == 2 && press_calls[1] == 2);
+    movie_active = 0, movie_read = MOVIE_MERGE;
+}
+
 static const struct { const char *name; void (*run)(void); } own_cases[] = {
     {"sprint-toggle", sprint_toggle_case}, {"walk-toggle", walk_toggle_case}, {"hold-mouse", hold_mouse_case},
     {"hold-background", hold_background_case}, {"screen-buttons", screen_buttons_case}, {"menu-side-buttons", menu_side_case},
@@ -1260,6 +1295,7 @@ static const struct { const char *name; void (*run)(void); } own_cases[] = {
     {"background-stick-exclusive", background_stick_exclusive_case}, {"held-input", held_input_case},
     {"hold-taps", hold_taps_case}, {"hold-toggle", hold_toggle_case}, {"touch-buttons", touch_buttons_case},
     {"game-rules", game_rules_case}, {"popout", popout_case}, {"move-direction", move_direction_case},
+    {"ruled-input", ruled_case},
 };
 int input_case(const char *name) {
     CHECK(!pads_in_background(NULL, 0));   /* out of the box: the window in front only */

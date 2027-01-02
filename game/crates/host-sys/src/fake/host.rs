@@ -1223,6 +1223,56 @@ pub(crate) unsafe fn game_rebind_control(
     })
 }
 
+/// A slot's rule (Hold and button combos): its modifier (-1 or 0 none) and Hold, as a test gave them.
+pub(crate) unsafe fn game_binding_rule(set: c_int, button: c_int, slot: c_int, with: &mut c_int, long: &mut c_int) {
+    let none = if set == 0 { -1 } else { 0 };
+    let (w, l) = binds(|b| b.rules.get(&(set, button, slot)).copied()).unwrap_or((none, false));
+    (*with, *long) = (w, c_int::from(l));
+}
+
+/// A slot's input and rule set together as a rebind asks first: the other controls with the same input and the same
+/// rule (a bit each) in `*conflicts`; set (1) unless that is only a probe, or others have it and `approved` does not name
+/// exactly them. The game's rules themselves are `binds`' tests.
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn game_rebind_rule(
+    set: c_int,
+    button: c_int,
+    slot: c_int,
+    code: c_int,
+    with: c_int,
+    long: c_int,
+    approved: u64,
+    conflicts: &mut u64,
+) -> c_int {
+    use crate::bindings::{REBIND_ONE_KEY, REBIND_PROBE, REBIND_SWAP};
+    let none = if set == 0 { -1 } else { 0 };
+    let rule = (with, long != 0);
+    if rule != (none, false) && !crate::bindings::has_rules(button) {
+        *conflicts = 0;
+        return 0;
+    }
+    binds(|b| {
+        let same = |s: &(c_int, c_int, c_int), c: &c_int| {
+            s.0 == set && s.1 != button && *c == code && b.rules.get(s).copied().unwrap_or((none, false)) == rule
+        };
+        *conflicts = if code == none {
+            0
+        } else {
+            b.binds.iter().filter(|(s, c)| same(s, c)).fold(0u64, |m, ((_, k, _), _)| {
+                u32::try_from(*k).ok().and_then(|k| 1u64.checked_shl(k)).map_or(m, |bit| m | bit)
+            })
+        };
+        let mine = approved & !(REBIND_ONE_KEY | REBIND_SWAP | REBIND_PROBE);
+        if approved & REBIND_PROBE != 0 || (*conflicts != 0 && *conflicts != mine) {
+            return c_int::from(approved & REBIND_PROBE != 0 && *conflicts == 0);
+        }
+        b.binds.insert((set, button, slot), code);
+        b.rules.insert((set, button, slot), rule);
+        b.changed.insert(button);
+        1
+    })
+}
+
 pub(crate) unsafe fn hos_sdl_pad_used_is_switch2_pro() -> c_int {
     binds(|b| c_int::from(b.switch2_pro))
 }

@@ -195,6 +195,13 @@ static double movie_clock(void) {
     return v;
 }
 
+/* The game's clock in its ticks (1/60 s), for input timed by the game (nn_hid.c's Hold and button combos): the step's,
+   else the wall clock's */
+int64_t hos_game_ticks(void) {
+    const double clock = movie_clock();
+    return clock >= 0 ? (int64_t)clock : hos_now_ns() / (1000000000LL / 60);
+}
+
 static int movie_on(void) {   /* (started and not over: under movie_lock) */
     return movie_mode > MOVIE_OFF && S.started && !S.over;
 }

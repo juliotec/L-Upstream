@@ -38,6 +38,8 @@ pub enum Kind {
     Reorder,
     /// The item of a reorderable list the player holds changed (`onGrab`): its index, -1 when let go.
     Grab,
+    /// A combo Keybind listening: the input held first changed (`onHeld`), its name (`""`: none held now).
+    Held,
 }
 
 impl Kind {
@@ -68,6 +70,7 @@ impl Kind {
             Kind::Help => "help",
             Kind::Reorder => "reorder",
             Kind::Grab => "grab",
+            Kind::Held => "held",
         }
     }
 }

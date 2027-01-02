@@ -151,8 +151,17 @@ export interface SettingsHostBinding {
   readonly keys: readonly [string, string] | null;
   readonly toggle: string | null;
   readonly isDefault: boolean;
-  /** The gamepad's inputs it can take: None first (its code null: the slot left unbound), then each input. */
-  readonly inputs: readonly { readonly code: number | null; readonly name: string }[];
+  /** The gamepad's inputs it can take: None first (its code null: the slot left unbound), then each input, with its
+   *  place's name as a pad Keybind gives it (`id`: `"zl"`). */
+  readonly inputs: readonly { readonly code: number | null; readonly id?: string; readonly name: string }[];
+  /** Each gamepad slot's modifier, the input held first of a button combo (its name; null none); null for a control
+   *  without rules or a gamepad. */
+  readonly padWith: readonly [string | null, string | null] | null;
+  /** Each key slot's modifier, the key held first (its name; null none); null for a control without rules. */
+  readonly keysWith: readonly [string | null, string | null] | null;
+  /** Each slot's Hold, the gamepad's two then the keys' (null on the mouse wheel, which cannot be held); null for a
+   *  control without rules. */
+  readonly long: readonly [boolean, boolean, boolean | null, boolean | null] | null;
 }
 """
 
@@ -330,10 +339,12 @@ contexts = ["mod"]
 doc = """A control's inputs, as the host holds them: its gamepad's two (null for a control of the keys alone), its two \
 keys (null for a control of player 2 or on, `player2.bind_a`: the keyboard is player 1's) and its toggle (null: none; its \
 `bind_*` setting's), each the input's name (the gamepad's on the Button \
-prompts' controller), whether they are its defaults, and the gamepad's inputs it can take (`{ code, name }`). Null for \
-a key that is no control's."""
+prompts' controller), whether they are its defaults, and the gamepad's inputs it can take (`{ code, id, name }`). \
+A button's (the Switch's and Sprint) slots' rules too: each one's modifier, the input held first of a button combo \
+(null none), and Hold (null for the other controls, and for another player's: their rules are player 1's alone). Null \
+for a key that is no control's."""
 params = [{ name = "key", type = "string", doc = "The binding's key (`bind_jump`)." }]
-returns = { type = "value", doc = "`{ pad, keys, toggle, isDefault, inputs }`, or null." }
+returns = { type = "value", doc = "`{ pad, keys, toggle, isDefault, inputs, padWith, keysWith, long }`, or null." }
 ts = "binding(key: string): SettingsHostBinding | null"
 
 [[function]]
@@ -342,11 +353,14 @@ since = "0.1"
 permission = "settings.host"
 contexts = ["mod"]
 doc = """The question to ask before an input is bound (`F7 is used by Jump.`), or `""` when no other control uses it: an input another control uses is never taken silently. Slots: 0 and 1 the gamepad's, 2 and 3 \
-the keys, 4 the toggle."""
+the keys, 4 the toggle; then each input slot's rule, 5 and 6 the gamepad's Hold, 7 and 8 the keys', 9 and 10 \
+the gamepad's modifier, 11 and 12 the keys'. A binding is its input, its modifier and Hold together: a slot's \
+rule is asked about as its input is. A button's input slot takes a button combo too, its modifier first (`"zl+east"`, \
+`"Ctrl+R"`, as a combo Keybind gives it): its whole binding, so one input alone takes its modifier away."""
 params = [
   { name = "key", type = "string", doc = "The binding's key." },
-  { name = "slot", type = "int", doc = "The slot, 0 to 4." },
-  { name = "input", type = "value", doc = "A gamepad's input by its code, a key by its name (`F7`), the toggle 0 or 1, null for none." },
+  { name = "slot", type = "int", doc = "The slot, 0 to 12." },
+  { name = "input", type = "value", doc = "A gamepad's input by its code or its place's name (`east`), a key by its name (`F7`), a button combo (`zl+east`, `Ctrl+R`), the toggle or Hold 0 or 1, null for none." },
 ]
 returns = { type = "string", doc = "The question (`\"\"`: none)." }
 ts = "bindQuestion(key: string, slot: number, input: number | string | null): string"
@@ -362,7 +376,7 @@ doc = """Binds one input of a control. With `swap` false an input another contro
 (the player's Swap). Rejects as `set` does too."""
 params = [
   { name = "key", type = "string", doc = "The binding's key." },
-  { name = "slot", type = "int", doc = "The slot, 0 to 4." },
+  { name = "slot", type = "int", doc = "The slot, 0 to 12, as `bindQuestion`'s." },
   { name = "input", type = "value", doc = "As `bindQuestion`'s." },
   { name = "swap", type = "bool", doc = "The player chose Swap." },
 ]

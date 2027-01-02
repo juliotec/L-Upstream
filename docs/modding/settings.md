@@ -253,7 +253,8 @@ One type is theirs alone, `"binding"`: a control of the Controls page (`system/c
 of the host's controls). Its value is its Toggle column, `true` or `false` (on: a press holds the button until the next
 press), kept as the line `toggle_<name>=1` or `0`; `pad = true` says the control takes gamepad inputs, `toggle = true`
 that it has the Toggle column (one without is always `false`). Its inputs are the host's own lines, `pad_<name>=` and
-`key_<name>=` (`host/nn_hid.c`), which the file keeps as they are. It names no `codec`.
+`key_<name>=` (`host/nn_hid.c`), which the file keeps as they are, and a button's rules `with_<name>=` and
+`long_<name>=` (Hold and button combos), written only when it has one. It names no `codec`.
 
 The game owns these settings and the file (#2434). The Insert menu's system mod (`system/menu`) lays them out: its tabs,
 pages, headings and links are its own (`game/mods/menu/src/layout.ts`), and each row goes where its `place` says

@@ -101,14 +101,19 @@ function inOrder(all: readonly string[], want: readonly string[]): boolean {
  *  (Plus, Minus and the rows past the Switch's buttons but Sprint): host_sys::bindings' has_pad and has_toggle. */
 const KEYS_ONLY = /^bind_(move_|cam_|walk$)/;
 const TOGGLE = /^bind_(a|b|x|y|ls|rs|l|r|zl|zr|left|up|right|down|sprint)$/;
+/** The controls whose inputs take Hold and button combos: the Switch's buttons and Sprint (binds::has_rules). */
+const RULES = /^bind_(a|b|x|y|ls|rs|l|r|zl|zr|plus|minus|left|up|right|down|sprint)$/;
 
 /** The focus keys a row should have (a binding's and a keybind's: its line on the Bindings page, its key's cell, its
  *  button's (a game control's by the host's rules for it), its …). */
 function keysOfRow(d: Decl): string[] {
   const key = d.key;
-  // (a binding's line on the Bindings page: its key's cell, its gamepad's (none for a keys-only control), its …)
-  if (d.kind === "binding")
-    return [key, ...(KEYS_ONLY.test(key) ? [] : [`${key}:pad`]), `${key}:more`];
+  // (a binding's line on the Bindings page: its key's cell, its gamepad's (none for a keys-only control), its …; a
+  //  button's Press / Hold box before each cell)
+  if (d.kind === "binding") {
+    const hold = (set: string) => RULES.test(key) ? [`${key}:${set}Hold0`] : [];
+    return [...hold("keys"), key, ...(KEYS_ONLY.test(key) ? [] : [...hold("pad"), `${key}:pad`]), `${key}:more`];
+  }
   if (d.kind === "keybind")
     return [key, `${key}:pad`, `${key}:more`];
   if (d.kind === "line")
@@ -334,7 +339,8 @@ async function focusOnBinding(game: Game, key: string) {
     path.push(focusedKey(game));
   }
   for (let i = 0; i < 3 && focusedKey(game) !== key; i++) {
-    game.ui.nav("left");
+    // (the key's Press / Hold box, a control that takes rules: its key is to the right of it)
+    game.ui.nav(focusedKey(game) === `${key}:keysHold0` ? "right" : "left");
     await game.frames(1);
   }
   if (focusedKey(game) !== key)
@@ -3627,12 +3633,137 @@ export default {
     assert.deepEqual(game.ui.hints().map((h: { label: string }) => h.label), ["Reset"], "its hint");
     await press(game, "bind_a:more");
     await reread(game);
-    assert.deepEqual(drawnKeys(game), ["@back", "bind_a:key2", "bind_a:key3", "bind_a:pad0", "bind_a:pad1",
-      "bind_a:toggle", "bind_a:clear", "bind_a:reset"], `A's own page: ${JSON.stringify(drawnKeys(game))}`);
+    assert.deepEqual(drawnKeys(game), ["@back", "bind_a:keysHold0", "bind_a:key2", "bind_a:keysHold1", "bind_a:key3",
+      "bind_a:padHold0", "bind_a:pad0", "bind_a:padHold1", "bind_a:pad1", "bind_a:toggle", "bind_a:clear", "bind_a:reset"],
+      `A's own page: ${JSON.stringify(drawnKeys(game))}`);
     assert.deepEqual(missed(), [], `its own page: none missed: ${JSON.stringify(missed())}`);
     assert.deepEqual(game.ui.hints().map((h: { label: string }) => h.label), ["Reset"], "its own page's hint");
     await press(game, "@back");
     assert.ok(drawnKeys(game).includes("bind_a:more"), "Back: the Bindings page");
+  },
+
+  "the Bindings page: a button's Press / Hold box before its key and its button, its combos, and the column headings":
+    async (game: Game, assert: Assert) => {
+    await startedBindings(game, ["bind_a", "bind_x", "bind_move_up"]);
+    // (A: E with Ctrl held first, the right button with ZL's trigger (15) held first; X on its own button, held)
+    game.menu.setBinding("bind_a", { pad: [1, -1], keys: [0x45, 0], with: [15, -1, 0x11, 0], long: [false, false, false, false] });
+    game.menu.setBinding("bind_x", { pad: [3, -1], keys: [0x20, 0], long: [true, false, false, false] });
+    await showTabOf(game, "controls");
+    await press(game, "controls_page");
+    await reread(game);
+    assert.ok(shows(game, "Keyboard") && shows(game, "Controller"), "the headings over the keys and the buttons");
+    const keyCell = String(input(game, "bind_a").value);
+    assert.equal(keyCell, "Ctrl + E", `expected A's key cell to show the combo, Ctrl first; seen ${JSON.stringify(keyCell)}`);
+    assert.match(String(input(game, "bind_a:pad").value), /^.+ \+ .+$/, "A's button cell: ZL's trigger + its own");
+    assert.equal(input(game, "bind_x:padHold0").props.label, "bind_x: Hold", "X's button is held: Hold");
+    assert.equal(input(game, "bind_a:padHold0").props.label, "bind_a: Press", "A's button is pressed: Press");
+    assert.equal(game.ui.query({ focusKey: "bind_move_up:keysHold0" }), null, "a stick's direction has no box");
+    // (Press on A's button made Hold: no other control holds that combo, so nothing is asked)
+    await press(game, "bind_a:padHold0");
+    await reread(game);
+    assert.equal(input(game, "bind_a:padHold0").props.label, "bind_a: Hold", "expected A's button box to read Hold");
+    assert.deepEqual(game.menu.asked, [], "nothing asked");
+    // (a combo recorded on A's key: its modifier first, the whole binding set at once)
+    game.ui.change(input(game, "bind_a"), "Shift+R");
+    await game.frames(2);
+    await reread(game);
+    assert.equal(input(game, "bind_a").value, "Shift + R",
+      `expected the recorded combo, Shift first; seen ${JSON.stringify(input(game, "bind_a").value)}`);
+    // (one key alone takes the modifier away)
+    game.ui.change(input(game, "bind_a"), "R");
+    await game.frames(2);
+    await reread(game);
+    assert.equal(input(game, "bind_a").value, "R", `expected R alone; seen ${JSON.stringify(input(game, "bind_a").value)}`);
+    // (its own page: a box before each of its two keys and two buttons)
+    await press(game, "bind_a:more");
+    await reread(game);
+    assert.equal(input(game, "bind_a:padHold0").props.label, "bind_a: Hold");
+    assert.equal(input(game, "bind_a:keysHold1").props.label, "bind_a: Press");
+  },
+
+  "the Bindings page: the mouse wheel's box stays Press, and its help says why": async (game: Game, assert: Assert) => {
+    await startedBindings(game, ["bind_a", "bind_x"]);
+    // (A on a notch of the wheel up, 14; X on Space)
+    game.menu.setBinding("bind_a", { pad: [1, -1], keys: [14, 0] });
+    game.menu.setBinding("bind_x", { pad: [3, -1], keys: [0x20, 0] });
+    await showTabOf(game, "controls");
+    await press(game, "controls_page");
+    await reread(game);
+    const box = (key: string) => input(game, `${key}:keysHold0`).props;
+    assert.equal(box("bind_a").help, "The mouse wheel can't be held.");
+    assert.match(String(box("bind_x").help), /^Hold: held for half a second\./, "a key's box: Hold's own help");
+    await press(game, "bind_a:keysHold0");
+    await press(game, "bind_x:keysHold0");
+    await reread(game);
+    assert.equal(box("bind_a").label, "bind_a: Press", "the wheel's: pressed, still Press");
+    assert.equal(box("bind_x").label, "bind_x: Hold", "the key's: Hold");
+    // (a notch recorded on X, which has Hold: bound, and its box back at Press)
+    game.ui.change(input(game, "bind_x"), "WheelDown");
+    await game.frames(2);
+    await reread(game);
+    assert.deepEqual(game.menu.asked, [], "nothing asked");
+    assert.equal(box("bind_x").label, "bind_x: Press", "a notch on a slot with Hold: Press");
+  },
+
+  "the Bindings page's lines: small in the flat menu's card, each cell's text inside it; the menu's own size wider":
+    async (game: Game, assert: Assert) => {
+    await startedBindings(game, ["bind_a"]);
+    // (A: E with Ctrl held first, the right button with ZL's trigger held first)
+    game.menu.setBinding("bind_a", { pad: [1, -1], keys: [0x45, 0], with: [15, -1, 0x11, 0], long: [false, false, false, false] });
+    const opened = async () => {
+      await showTabOf(game, "controls");
+      await press(game, "controls_page");
+      await reread(game);
+    };
+    await opened();
+    const label = () => game.ui.find({ kind: "Text", text: "bind_a" });
+    // (each heading's middle over its cell's)
+    const centred = (look: string) => {
+      for (const [head, key] of [["Keyboard", "bind_a"], ["Controller", "bind_a:pad"]]) {
+        const h = game.ui.layout(game.ui.find({ kind: "Text", text: head })), c = game.ui.layout(input(game, key));
+        const off = (h.x + h.width / 2) - (c.x + c.width / 2);
+        assert.ok(Math.abs(off) < 2, `${look}: expected "${head}" centred over ${key}'s cell; seen ${off.toFixed(1)} off`);
+      }
+    };
+    const small = game.ui.look(game.ui.find({ kind: "Text", text: "Keyboard" })).fontSize;
+    const flat = game.ui.look(label()).fontSize;
+    assert.equal(flat, small, `expected A's label at the headings' small size (${small}) in the 1920 x 1080 menu's card; seen ${flat}`);
+    centred("1920 x 1080");
+    // (a cell's text a Text each input and its "+" and space ("Ctrl +\u00a0", "E"), each inside the cell's box: a line
+    //  too narrow for them all goes on under, never past the cell's edge. Side by side they touch, the space the first
+    //  one's own: "Ctrl + E"; the next line starts with no space)
+    const parted = (look: string, key: string) => {
+      const cell = input(game, key), box = game.ui.layout(cell), value = String(cell.value);
+      const want = value.split(" + ").map((x, i, all) => i < all.length - 1 ? `${x} +\u00a0` : x);
+      const parts = game.ui.findAll({ kind: "Text" }, { within: cell }).filter((n) => want.includes(String(n.text)));
+      assert.deepEqual(parts.map((n) => n.text), want,
+        `${look}, ${key}: expected its text in parts ${JSON.stringify(want)}; seen ${JSON.stringify(parts.map((n) => n.text))}`);
+      const at = parts.map((n) => game.ui.layout(n));
+      for (const [i, a] of at.entries()) {
+        assert.ok(a.x >= box.x - 0.5 && a.x + a.width <= box.x + box.width + 0.5,
+          `${look}, ${key}: expected "${parts[i].text}" inside its cell, ${box.x} to ${box.x + box.width}; seen ${a.x} to ${a.x + a.width}`);
+        const next = at[i + 1];
+        if (next && Math.abs(next.y - a.y) < 1) {
+          const gap = next.x - (a.x + a.width);
+          assert.ok(Math.abs(gap) < 0.5, `${look}, ${key}: expected "${parts[i + 1].text}" right after "${parts[i].text}" on `
+            + `their line (gap 0, the space the first one's); seen a gap of ${gap.toFixed(1)}`);
+        }
+      }
+      return at.length > 1 && at.every((a) => Math.abs(a.y - at[0].y) < 1);
+    };
+    assert.ok(parted("1920 x 1080", "bind_a"), "1920 x 1080: expected Ctrl + E on one line");
+    parted("1920 x 1080", "bind_a:pad");
+    // (a window wide enough that the card's line holds the menu's own size, as the headset's panel's does)
+    game.ui.host(null);
+    await game.frames(3);
+    game.ui.host(MENU, "settings", { width: 3840, height: 1080 });
+    await drawn(game);
+    await opened();
+    const wide = game.ui.look(label()).fontSize;
+    assert.ok(wide > small, `expected A's label over the small size (${small}) in a card 1536 wide (3840 x 1080); seen ${wide}`);
+    centred("3840 x 1080");
+    for (const key of ["bind_a", "bind_a:pad"])
+      assert.ok(parted("3840 x 1080", key), `3840 x 1080: expected ${key}'s combo on one line`);
   },
 
   "the Bindings page: each ocarina note row names its N64 button's disc in its label's brackets, the others none": async (
@@ -3655,7 +3786,9 @@ export default {
     const nodes = page(game);
     const lineOf = (key: string): string[] => {
       const at = nodes.findIndex((n) => n.kind === "Text" && String(n.text).startsWith(key));
-      const cell = nodes.findIndex((n, i) => i > at && n.props?.focusKey === key);
+      // (its first control: the key's Press / Hold box on a control that takes rules, the unseen one in its place on
+      // one that takes none, else the key's cell)
+      const cell = nodes.findIndex((n, i) => i > at && (n.kind === "Pressable" || n.props?.focusKey === key));
       return nodes.slice(at, cell).flatMap((n) => {
         if (n.kind === "Text")
           return [String(n.text)];
@@ -3692,11 +3825,14 @@ export default {
     await press(game, "controls_page");
     await reread(game);
     await focusOnBinding(game, "bind_a");
-    assert.deepEqual(await walked(game, "right", 2), ["bind_a:pad", "bind_a:more"], "Right: its button, then its …");
-    assert.deepEqual(await walked(game, "left", 2), ["bind_a:pad", "bind_a"], "Left: back");
+    assert.deepEqual(await walked(game, "right", 3), ["bind_a:padHold0", "bind_a:pad", "bind_a:more"],
+      "Right: its button's Press / Hold box, its button, then its …");
+    assert.deepEqual(await walked(game, "left", 4), ["bind_a:pad", "bind_a:padHold0", "bind_a", "bind_a:keysHold0"],
+      "Left: back, to its key's Press / Hold box");
+    await walked(game, "right", 1);
     assert.deepEqual(await walked(game, "down", 1), ["bind_b"], "Down: the next control's key");
     await focusOnBinding(game, "bind_a");
-    await walked(game, "right", 1);
+    await walked(game, "right", 2);
     assert.deepEqual(await walked(game, "down", 1), ["bind_b:pad"], "and from the button, its button");
   },
 
@@ -3774,8 +3910,9 @@ export default {
     // (by its texts: a line of no setting is drawn read-only, with no focus key)
     const all = texts(game);
     const section = all.slice(all.indexOf("Mods") + 1, all.indexOf("Always"));
-    // (its chord by its buttons' labels, as the kit's chordLabel says them)
-    assert.deepEqual(section, ["Plain Test: Spin", "F6", "L3 + R3", "…"], `the Mods section: ${JSON.stringify(section)}`);
+    // (its chord by its buttons' labels, as the kit's chordLabel says them, a text each input and its "+" and its space
+    //  (a cell too narrow breaks its line there))
+    assert.deepEqual(section, ["Plain Test: Spin", "F6", "L3 +\u00a0", "R3", "…"], `the Mods section: ${JSON.stringify(section)}`);
     // (the search's keybinds, modEntries, read the list through the same filter)
     const found = tab.keybinds.filter(isModsKeybind).map((k) => `${k.modId}:${k.action}`);
     assert.deepEqual(found, ["local/plain-test:spin"], `the search's keybinds: ${JSON.stringify(found)}`);
@@ -3920,7 +4057,8 @@ export default {
     game.menu.setBinding("bind_a", { pad: [0, 1], keys: [0x20, 0] });
     game.menu.setBinding("bind_b", { pad: [-1, -1], keys: [0x76, 0] });
     await reread(game);
-    assert.deepEqual(drawnKeys(game).filter((k) => k.startsWith("bind_a")), ["bind_a", "bind_a:pad", "bind_a:more"],
+    assert.deepEqual(drawnKeys(game).filter((k) => k.startsWith("bind_a")),
+      ["bind_a:keysHold0", "bind_a", "bind_a:padHold0", "bind_a:pad", "bind_a:more"],
       `the binding's line: ${JSON.stringify(drawnKeys(game))} ${JSON.stringify(texts(game))}`);
     assert.equal(input(game, "bind_a").value, "Space", "its first key");
     assert.notEqual(input(game, "bind_a:pad").value, "", "its first button, by its name");

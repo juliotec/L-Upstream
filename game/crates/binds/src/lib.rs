@@ -4,6 +4,13 @@
 //! The game owns them (`longshot-game`'s `binds`): it loads the table from the settings file's `pad_<name>` and
 //! `key_<name>` lines, changes it by these rules and writes the lines back with each change. The host
 //! (`host/nn_hid.c`) only reads a copy ([`Slots`]). No state of its own, no I/O.
+//!
+//! Each slot of a button's (the Switch's and Sprint) can have a [`Rule`] beside its input: a modifier, another input of
+//! its set held first, and Hold. Its own lines, `with_<name>` and `long_<name>`, are written only for a control
+//! with one, so a file without rules stays as it was and an older build reads the inputs alone. [`press`] is how the
+//! host applies them, read by read.
+
+pub mod press;
 
 /// The controls.
 pub const N: usize = 38;
@@ -300,6 +307,59 @@ pub struct Slots {
     pub pad: [[i8; 2]; N],
     /// Each control's keys, 0 none.
     pub key: [[u8; 2]; N],
+    /// Each slot's modifier, the gamepad's: an input held first, -1 none.
+    pub pad_with: [[i8; 2]; N],
+    /// The keys': a key held first, 0 none.
+    pub key_with: [[u8; 2]; N],
+    /// Each control's Hold slots: bits 0 and 1 the gamepad's, 2 and 3 the keys'.
+    pub long: [u8; N],
+}
+
+impl Slots {
+    /// Whether a slot with an input has a modifier or Hold (one waiting for its input changes nothing yet).
+    #[must_use]
+    pub fn ruled(&self) -> bool {
+        (0..N).any(|i| {
+            (0..2).any(|k| {
+                let pad = self.pad[i][k] >= 0 && (self.pad_with[i][k] >= 0 || self.long[i] >> k & 1 != 0);
+                let key = self.key[i][k] != 0 && (self.key_with[i][k] != 0 || self.long[i] >> (k + 2) & 1 != 0);
+                pad || key
+            })
+        })
+    }
+}
+
+/// A slot's rule beside its input (Hold and button combos): Press with no modifier is the default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Rule {
+    /// The modifier: an input of the same set held before the slot's own (a gamepad's code, a key's), `None` none.
+    pub with: Option<u8>,
+    /// Hold: down once the input has been held [`press::LONG_TICKS`], until it is let go.
+    pub long: bool,
+}
+
+/// Whether a control's slots take rules: the Switch's buttons and Sprint. The stick's and the camera's directions, Walk,
+/// the HUD shortcut and the ocarina's notes keep their inputs as they are.
+#[must_use]
+pub fn has_rules(i: usize) -> bool {
+    i < SWITCH_N || i == SPRINT
+}
+
+/// An input a modifier can be (`Some`): a gamepad's code or a key's, never the wheel's.
+fn with_code(set: Set, code: i32) -> Option<u8> {
+    let ok = match set {
+        Set::Pad => (0..PAD_N).contains(&code),
+        Set::Key => (1..=255).contains(&code) && !is_wheel(code),
+    };
+    ok.then(|| u8::try_from(code).ok()).flatten()
+}
+
+/// A control's slots as its rule lines list them: its gamepad's two, then its keys'.
+const RULE_SLOTS: [(Set, usize); 4] = [(Set::Pad, 0), (Set::Pad, 1), (Set::Key, 0), (Set::Key, 1)];
+
+/// The bit of `long` a set's slot is.
+fn long_bit(set: Set, slot: usize) -> u8 {
+    1 << (slot + if set == Set::Key { 2 } else { 0 })
 }
 
 impl Slots {
@@ -342,9 +402,9 @@ fn is_act(i: usize) -> bool {
     (ACT_FIRST..=ACT_LAST).contains(&i)
 }
 
-/// The controls that trade gamepad inputs: the Switch's buttons and Sprint.
+/// The controls that trade gamepad inputs: the Switch's buttons and Sprint, those that take rules.
 fn pad_swaps(i: usize) -> bool {
-    i < SWITCH_N || i == SPRINT
+    has_rules(i)
 }
 
 /// The controls that take a key from each other.
@@ -358,6 +418,18 @@ fn takes_mouse(i: usize) -> bool {
 
 fn is_mouse(code: i32) -> bool {
     [vk::LBUTTON, vk::RBUTTON, vk::MBUTTON, vk::XBUTTON1, vk::XBUTTON2].iter().any(|&b| i32::from(b) == code)
+}
+
+/// The mouse wheel's notches as keys (`host/nn_hid.c` WHEEL_UP and the next): each only a press, so never a modifier and
+/// never a Hold's.
+#[must_use]
+pub fn is_wheel(code: i32) -> bool {
+    (0x0E..=0x0F).contains(&code)
+}
+
+/// `rule` as `code` can have it: a wheel's notch never Hold (a slot's Hold goes as a notch is bound there).
+fn rule_for(set: Set, code: i32, rule: Rule) -> Rule {
+    Rule { long: rule.long && !(set == Set::Key && is_wheel(code)), ..rule }
 }
 
 /// Whether control `i` takes gamepad input `code`: every control with gamepad inputs takes the buttons, the triggers and
@@ -402,7 +474,8 @@ pub struct Table {
 
 impl Default for Table {
     fn default() -> Self {
-        let mut slots = Slots { pad: [[-1; 2]; N], key: *own_keys() };
+        let mut slots =
+            Slots { pad: [[-1; 2]; N], key: *own_keys(), pad_with: [[-1; 2]; N], key_with: [[0; 2]; N], long: [0; N] };
         for (i, (slot, code)) in slots.pad.iter_mut().zip(PAD_DEFAULT).enumerate() {
             slot[0] = pad_slot(i, code).unwrap_or(-1);
         }
@@ -454,6 +527,20 @@ impl Table {
                 walk_named |= i == WALK;
             }
         }
+        for (i, name) in NAMES.iter().enumerate().filter(|(i, _)| has_rules(*i)) {
+            // (a field with no number is none: atoi would read it as 0, the bottom button)
+            let values = |key: &str| {
+                line(&format!("{key}_{name}")).map_or_else(Vec::new, |v| {
+                    v.split(',').map(|f| if f.trim().is_empty() { -1 } else { atoi(f) }).collect::<Vec<_>>()
+                })
+            };
+            let (with, long) = (values("with"), values("long"));
+            for (n, (set, slot)) in RULE_SLOTS.into_iter().enumerate() {
+                let with = with.get(n).and_then(|c| i32::try_from(*c).ok()).and_then(|c| with_code(set, c));
+                t.put_rule(set, i, slot, Rule { with, long: long.get(n) == Some(&1) });
+            }
+        }
+        t.tidy_rules();
         if let Some(v) = line("sprint_auto_bind")
             && let Ok(flags) = u32::try_from(atoi(&v))
             && i64::from(flags) < (i64::from(PAD_N) + 1) << AUTO_LS_SHIFT
@@ -474,7 +561,9 @@ impl Table {
     }
 
     /// The file's lines: `pad_<name>=<input>[,<second>]` for a control with gamepad inputs, `key_<name>=<first>,<second>`
-    /// for every one, and `sprint_auto_bind` (empty text: no line, as for an In play control with no input).
+    /// for every one, `sprint_auto_bind` (empty text: no line, as for an In play control with no input), and for a
+    /// control with rules `with_<name>` (the modifiers) and `long_<name>` (1 Hold), each its gamepad's two slots then
+    /// its keys' (empty text: no line).
     #[must_use]
     pub fn lines(&self) -> Vec<(String, String)> {
         let mut out = Vec::new();
@@ -492,6 +581,15 @@ impl Table {
             }
             let [a, b] = self.slots.key[i];
             out.push((format!("key_{name}"), if unset(true) { String::new() } else { format!("{a},{b}") }));
+            if has_rules(i) {
+                let rules = RULE_SLOTS.map(|(s, k)| (s, self.rule(s, i, k)));
+                let ruled = rules.iter().any(|(_, r)| *r != Rule::default());
+                let none = |s: Set| if s == Set::Pad { -1 } else { 0 };
+                let with = rules.map(|(s, r)| r.with.map_or(none(s), i32::from).to_string()).join(",");
+                let long = rules.map(|(_, r)| u8::from(r.long).to_string()).join(",");
+                out.push((format!("with_{name}"), if ruled { with } else { String::new() }));
+                out.push((format!("long_{name}"), if ruled { long } else { String::new() }));
+            }
         }
         out
     }
@@ -507,6 +605,73 @@ impl Table {
             Set::Pad => i32::from(self.slots.pad[button][slot]),
             Set::Key => i32::from(self.slots.key[button][slot]),
         }
+    }
+
+    /// A control's slot's rule (none for a control without rules, or past the table).
+    #[must_use]
+    pub fn rule(&self, set: Set, button: usize, slot: usize) -> Rule {
+        if button >= N || slot > 1 {
+            return Rule::default();
+        }
+        let with = match set {
+            Set::Pad => u8::try_from(self.slots.pad_with[button][slot]).ok(),
+            Set::Key => Some(self.slots.key_with[button][slot]).filter(|c| *c != 0),
+        };
+        Rule { with, long: self.slots.long[button] & long_bit(set, slot) != 0 }
+    }
+
+    /// Whether any slot has a rule: the host applies them only then.
+    #[must_use]
+    pub fn ruled(&self) -> bool {
+        self.slots.ruled()
+    }
+
+    /// A slot's rule as it is given, unchecked.
+    fn put_rule(&mut self, set: Set, button: usize, slot: usize, rule: Rule) {
+        match set {
+            Set::Pad => self.slots.pad_with[button][slot] = rule.with.and_then(|c| i8::try_from(c).ok()).unwrap_or(-1),
+            Set::Key => self.slots.key_with[button][slot] = rule.with.unwrap_or(0),
+        }
+        let bit = long_bit(set, slot);
+        self.slots.long[button] =
+            if rule.long { self.slots.long[button] | bit } else { self.slots.long[button] & !bit };
+    }
+
+    /// A slot's input and rule put as they are given (`code` -1 or 0: none).
+    fn put(&mut self, set: Set, button: usize, slot: usize, code: i32, rule: Rule) {
+        match set {
+            Set::Pad => self.slots.pad[button][slot] = pad_slot(button, code).unwrap_or(-1),
+            Set::Key => self.slots.key[button][slot] = u8::try_from(code).unwrap_or(0),
+        }
+        self.put_rule(set, button, slot, rule);
+    }
+
+    /// Rules only where they mean something: on a control that takes them, a modifier other than the slot's input, no Hold
+    /// on the wheel. (A
+    /// slot with no input keeps its rule for the input chosen next; one whose input another control takes loses it.)
+    fn tidy_rules(&mut self) {
+        for i in 0..N {
+            for set in [Set::Pad, Set::Key] {
+                for k in 0..2 {
+                    let code = self.binding(set, i, k);
+                    let mut rule = rule_for(set, code, self.rule(set, i, k));
+                    if !has_rules(i) {
+                        rule = Rule::default();
+                    }
+                    if rule.with.map(i32::from) == Some(code) {
+                        rule.with = None;
+                    }
+                    self.put_rule(set, i, k, rule);
+                }
+            }
+        }
+    }
+
+    /// Whether control `i`'s slot `k` is the binding `code` with `rule` would be for control `button`: the same input,
+    /// with the same rule where both controls take rules (a control without them presses on its input whatever is held
+    /// with it, so the input alone is the same there).
+    fn same(&self, set: Set, i: usize, k: usize, code: i32, rule: Rule, button: usize) -> bool {
+        self.binding(set, i, k) == code && (self.rule(set, i, k) == rule || !has_rules(i) || !has_rules(button))
     }
 
     fn pad(&self, button: usize, slot: usize) -> i32 {
@@ -571,33 +736,37 @@ impl Table {
         if button >= N || slot > 1 {
             return;
         }
+        let rule = rule_for(set, code, self.rule(set, button, slot));
         match set {
             Set::Pad => {
-                let Some(new) = pad_slot(button, code) else { return };
+                if pad_slot(button, code).is_none() {
+                    return;
+                }
                 if pad_swaps(button) && code >= 0 && code != self.pad(button, slot) {
                     let old = self.slots.pad[button][slot];
-                    let only = |i: usize, k: usize| {
-                        pad_swaps(i) && self.slots.pad[i][k] == new && self.slots.pad[i][1 - k] < 0
-                    };
+                    // (the same binding: the input with the same rule)
+                    let clash = |t: &Self, i: usize, k: usize| pad_swaps(i) && t.same(set, i, k, code, rule, button);
+                    let only = |i: usize, k: usize| clash(self, i, k) && self.slots.pad[i][1 - k] < 0;
                     if old < 0 && (0..N).any(|i| (0..2).any(|k| only(i, k))) {
                         return;
                     }
                     for i in (0..N).filter(|&i| pad_swaps(i)) {
                         for k in 0..2 {
-                            if self.slots.pad[i][k] != new {
+                            if !clash(self, i, k) {
                                 continue;
                             }
                             if old >= 0 {
                                 self.slots.pad[i][k] = old;
                             } else if k == 0 {
-                                self.slots.pad[i] = [self.slots.pad[i][1], -1];
+                                let second = (self.pad(i, 1), self.rule(set, i, 1));
+                                self.put(set, i, 0, second.0, second.1);
+                                self.put(set, i, 1, -1, Rule::default());
                             } else {
-                                self.slots.pad[i][1] = -1;
+                                self.put(set, i, 1, -1, Rule::default());
                             }
                         }
                     }
                 }
-                self.slots.pad[button][slot] = new;
             }
             Set::Key => {
                 let Ok(new) = u8::try_from(code) else { return };
@@ -605,19 +774,20 @@ impl Table {
                     return; // (a note or an In play control is a key or a pad button, never a mouse click)
                 }
                 if key_swaps(button) && new != 0 {
-                    for (_, keys) in self.slots.key.iter_mut().enumerate().filter(|(i, _)| key_swaps(*i)) {
-                        for k in keys {
-                            if *k == new {
-                                *k = 0;
+                    for i in (0..N).filter(|&i| key_swaps(i)) {
+                        for k in 0..2 {
+                            if self.same(set, i, k, code, rule, button) {
+                                self.put(set, i, k, 0, Rule::default());
                             }
                         }
                     }
                 }
-                self.slots.key[button][slot] = new;
                 // (an edit owns the slot: no layout gives it back)
                 self.vacated &= !(1 << (button * 2 + slot));
             }
         }
+        self.put(set, button, slot, code, rule);
+        self.tidy_rules();
         let mut flags = self.sprint_auto_valid(self.sprint_auto);
         // (an explicit edit owns the slot even if its value did not change)
         if set == Set::Pad && (button == SPRINT || button == LS) {
@@ -637,20 +807,73 @@ impl Table {
     /// A rebind that asks first: `code` bound to a control's slot when the controls that use it already are those
     /// `approved` names (a bit each; none used: 0). Returns whether it bound, and the controls that use it. The flags
     /// [`REBIND_PROBE`] (report only: true when none uses it), [`REBIND_SWAP`] (each of them gets the slot's old input)
-    /// and [`REBIND_ONE_KEY`] come in `approved`'s top bits.
+    /// and [`REBIND_ONE_KEY`] come in `approved`'s top bits. The slot keeps its rule, and "uses it" is the input with
+    /// that rule.
     pub fn rebind(&mut self, set: Set, button: usize, slot: usize, code: i32, approved: u64) -> (bool, u64) {
+        let ruled = if set == Set::Key && approved & REBIND_ONE_KEY == 0 { 0 } else { slot };
+        let mut rule = rule_for(set, code, self.rule(set, button, ruled));
+        if rule.with.map(i32::from) == Some(code) {
+            rule.with = None; // (its own modifier chosen as its input: the modifier goes)
+        }
+        self.rebind_as(set, button, slot, code, rule, approved)
+    }
+
+    /// A slot's rule changed as a rebind asks first, on the input it has ([`Self::rebind_combo`]'s).
+    pub fn rebind_rule(&mut self, set: Set, button: usize, slot: usize, rule: Rule, approved: u64) -> (bool, u64) {
+        let code = if button < N && slot < 2 { self.binding(set, button, slot) } else { -1 };
+        self.rebind_combo(set, button, slot, code, rule, approved)
+    }
+
+    /// A slot's input and its rule set together as a rebind asks first: `code` with `rule` is the binding another
+    /// control may use (a button combo, its modifier held first and `code` pressed with it, is asked about whole, never
+    /// its inputs one by one). A slot with no input (`code` -1 or 0, as it has) takes the rule as it is, for the input
+    /// chosen next (so "A's button, held" needs no question about A's own press); a control without rules takes none.
+    pub fn rebind_combo(
+        &mut self,
+        set: Set,
+        button: usize,
+        slot: usize,
+        code: i32,
+        rule: Rule,
+        approved: u64,
+    ) -> (bool, u64) {
+        if button >= N || slot > 1 || (rule != Rule::default() && !has_rules(button)) {
+            return (false, 0);
+        }
+        let empty = |c: i32| if set == Set::Pad { c < 0 } else { c == 0 };
+        if empty(code) {
+            // (a rule waiting for its input: only on a slot with none)
+            let ok = empty(self.binding(set, button, slot))
+                && rule.with.is_none_or(|w| with_code(set, i32::from(w)).is_some());
+            if ok && approved & REBIND_PROBE == 0 {
+                self.put_rule(set, button, slot, rule);
+            }
+            return (ok, 0);
+        }
+        self.rebind_as(set, button, slot, code, rule, approved | REBIND_ONE_KEY)
+    }
+
+    fn rebind_as(&mut self, set: Set, button: usize, slot: usize, code: i32, rule: Rule, approved: u64) -> (bool, u64) {
         let takes = match set {
             Set::Pad => button < N && pad_takes(button, code),
             Set::Key => button < N && (1..=255).contains(&code) && (takes_mouse(button) || !is_mouse(code)),
         };
-        if !takes || slot > 1 {
+        // (a rule only on a control that takes them, its modifier another input of the set; Hold never on the wheel)
+        let rule_ok = rule == Rule::default()
+            || (button < N
+                && has_rules(button)
+                && rule.with.is_none_or(|w| with_code(set, i32::from(w)).is_some())
+                && rule.with.map(i32::from) != Some(code)
+                && rule == rule_for(set, code, rule));
+        if !takes || !rule_ok || slot > 1 {
             return (false, 0);
         }
         let shared = match set {
             Set::Pad => !pad_swaps(button),
             Set::Key => !key_swaps(button),
         };
-        let uses = |t: &Self, i: usize| t.binding(set, i, 0) == code || t.binding(set, i, 1) == code;
+        let same = |t: &Self, i: usize, k: usize| t.same(set, i, k, code, rule, button);
+        let uses = |t: &Self, i: usize| same(t, i, 0) || same(t, i, 1);
         let swaps = |i: usize| if set == Set::Pad { pad_swaps(i) } else { key_swaps(i) };
         let mut conflicts = 0u64;
         if !shared {
@@ -665,57 +888,63 @@ impl Table {
         }
         let one_key = approved & REBIND_ONE_KEY != 0;
         let key_slot = if one_key { slot } else { 0 };
-        let old = self.binding(set, button, if set == Set::Pad { slot } else { key_slot });
+        let at = if set == Set::Pad { slot } else { key_slot };
+        let (old, old_rule) = (self.binding(set, button, at), self.rule(set, button, at));
         let had_old = if set == Set::Pad { old >= 0 } else { old > 0 };
-        let swapped = approved & REBIND_SWAP != 0 && conflicts != 0 && had_old && old != code;
+        let swapped = approved & REBIND_SWAP != 0 && conflicts != 0 && had_old && (old != code || old_rule != rule);
         let taken = |i: usize| conflicts >> i & 1 != 0;
         if swapped {
             for i in (0..N).filter(|&i| i != button && taken(i)) {
                 for k in 0..2 {
-                    if self.binding(set, i, k) != code {
-                        continue;
-                    }
-                    match set {
-                        Set::Pad => self.slots.pad[i][k] = i8::try_from(old).unwrap_or(-1),
-                        Set::Key => self.slots.key[i][k] = u8::try_from(old).unwrap_or(0),
+                    if same(self, i, k) {
+                        self.put(set, i, k, old, old_rule);
                     }
                 }
             }
-            match set {
-                Set::Pad => self.set(set, button, slot, -1), // (so `set`'s own swap finds nothing to move)
-                Set::Key => self.slots.key[button][key_slot] = 0,
-            }
+            // (so `set`'s own swap finds nothing to move)
+            self.put(set, button, at, if set == Set::Pad { -1 } else { 0 }, Rule::default());
+            self.tidy_rules();
         }
         match set {
             Set::Pad => {
                 for i in (0..N).filter(|&i| !swapped && taken(i)) {
-                    if self.pad(i, 0) == code {
-                        let alternate = self.pad(i, 1);
+                    // (a slot whose input is taken loses its rule with it)
+                    if same(self, i, 0) {
+                        let alternate = (self.pad(i, 1), self.rule(set, i, 1), same(self, i, 1));
                         self.set(Set::Pad, i, 0, -1);
                         self.set(Set::Pad, i, 1, -1);
-                        if alternate >= 0 && alternate != code {
-                            self.slots.pad[i][0] = i8::try_from(alternate).unwrap_or(-1);
+                        self.put_rule(set, i, 0, Rule::default());
+                        self.put_rule(set, i, 1, Rule::default());
+                        if alternate.0 >= 0 && !alternate.2 {
+                            self.put(set, i, 0, alternate.0, alternate.1);
                         }
                     } else {
                         self.set(Set::Pad, i, 1, -1);
+                        self.put_rule(set, i, 1, Rule::default());
                     }
                 }
                 // (moving between slots of the same control also leaves only one copy)
-                if !shared && self.pad(button, 1 - slot) == code {
+                if !shared && same(self, button, 1 - slot) {
                     self.set(Set::Pad, button, 1 - slot, -1);
+                    self.put_rule(set, button, 1 - slot, Rule::default());
                 }
+                self.put_rule(set, button, slot, rule);
                 self.set(set, button, slot, code);
             }
             Set::Key if one_key => {
-                if self.key(button, 1 - slot) == code {
+                if same(self, button, 1 - slot) {
                     self.set(set, button, 1 - slot, 0);
+                    self.put_rule(set, button, 1 - slot, Rule::default());
                 }
+                self.put_rule(set, button, slot, rule);
                 self.set(set, button, slot, code);
             }
             Set::Key => {
                 // (the Controls grid's one key cell: the key alone)
+                self.put_rule(set, button, 0, rule);
                 self.set(set, button, 0, code);
                 self.set(set, button, 1, 0);
+                self.put_rule(set, button, 1, Rule::default());
             }
         }
         (true, conflicts)
@@ -752,7 +981,10 @@ impl Table {
             return true;
         }
         let (primary, first, second) = self.defaults_of(button, sprint, pc_layout);
-        self.pad(button, 0) == primary
+        let plain = |set: Set| (0..2).all(|k| self.rule(set, button, k) == Rule::default());
+        plain(Set::Pad)
+            && plain(Set::Key)
+            && self.pad(button, 0) == primary
             && self.pad(button, 1) == -1
             && self.key(button, 0) == first
             && self.key(button, 1) == second
@@ -764,6 +996,9 @@ impl Table {
             return;
         }
         let (primary, first, second) = self.defaults_of(button, sprint, pc_layout);
+        for (set, k) in RULE_SLOTS {
+            self.put_rule(set, button, k, Rule::default());
+        }
         if has_pad(button) {
             self.set(Set::Pad, button, 1, -1);
             self.set(Set::Pad, button, 0, primary);
@@ -791,7 +1026,8 @@ impl Table {
         let shift = i32::from(vk::SHIFT);
         let key_v = self.key_v();
         let v = i32::from(key_v);
-        let used = |t: &Self, code: u8| t.slots.key.iter().any(|k| k.contains(&code));
+        // (a key a binding has, or one it is held with)
+        let used = |t: &Self, code: u8| t.slots.key.iter().chain(&t.slots.key_with).any(|k| k.contains(&code));
         if on {
             if self.key(SPRINT, 0) == 0 && self.key(SPRINT, 1) == 0 {
                 if self.key(B, 0) == shift && !used(self, key_v) {
@@ -803,11 +1039,18 @@ impl Table {
                     moved |= AUTO_KEY;
                 }
             }
-            if self.pad(SPRINT, 0) < 0 && self.pad(SPRINT, 1) < 0 && self.pad(LS, 0) == pad::LSTICK {
-                let other = self.pad(LS, 1); // (LS's Input 2 moves into its Input 1)
+            if self.pad(SPRINT, 0) < 0
+                && self.pad(SPRINT, 1) < 0
+                && self.pad(LS, 0) == pad::LSTICK
+                && self.rule(Set::Pad, LS, 0) == Rule::default()
+            {
+                // (LS's Input 2 moves into its Input 1, with its rule)
+                let (other, rule) = (self.pad(LS, 1), self.rule(Set::Pad, LS, 1));
                 self.set(Set::Pad, LS, 1, -1);
                 self.set(Set::Pad, LS, 0, other);
-                self.set(Set::Pad, SPRINT, 0, pad::LSTICK);
+                self.put_rule(Set::Pad, LS, 1, Rule::default());
+                self.put_rule(Set::Pad, LS, 0, rule);
+                self.set(Set::Pad, SPRINT, 0, pad::LSTICK); // (with a rule of Sprint's own waiting there, if any)
                 if self.pad(SPRINT, 0) == pad::LSTICK {
                     moved |= AUTO_PAD | (u32::try_from(other + 1).unwrap_or(0) << AUTO_LS_SHIFT);
                 }
@@ -821,10 +1064,13 @@ impl Table {
             self.set(Set::Key, SPRINT, 0, 0);
         }
         if moved & AUTO_PAD != 0 {
-            let other = self.pad(LS, 0);
+            let (other, rule) = (self.pad(LS, 0), self.rule(Set::Pad, LS, 0));
             self.set(Set::Pad, SPRINT, 0, -1);
+            self.put_rule(Set::Pad, SPRINT, 0, Rule::default());
+            self.put_rule(Set::Pad, LS, 0, Rule::default());
             self.set(Set::Pad, LS, 0, pad::LSTICK);
             if other >= 0 {
+                self.put_rule(Set::Pad, LS, 1, rule);
                 self.set(Set::Pad, LS, 1, other);
             }
         }

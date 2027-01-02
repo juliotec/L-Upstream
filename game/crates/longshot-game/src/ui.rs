@@ -210,6 +210,8 @@ unsafe fn input_of(c: &InputC) -> Input {
         // (the game's icons are the game's to say: menu_input)
         prompt_icons: None,
         keys: keys.to_vec(),
+        // (the keys held are the game's to say, when the UI asks: menu_input)
+        keys_down: [0; 4],
         places: places().map(u16::from),
         repeat_keys: if c.version >= 14 {
             // SAFETY: the caller's: `nrepeat_keys` readable key codes.

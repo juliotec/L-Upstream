@@ -1,6 +1,6 @@
 [package]
 name = "binds"
-description = "The controls' bindings: which gamepad inputs and keys press each control, the rules a rebind follows, Sprint's layout and the Layout presets"
+description = "The controls' bindings: which gamepad inputs and keys press each control, the rules a rebind follows, Sprint's layout, the Layout presets, and Hold and button combos"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

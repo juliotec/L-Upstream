@@ -6694,7 +6694,7 @@ The answer to the question the renderer waits on (`status().question`): Restart 
 binding(key: string) -> value
 ```
 
-A control's inputs, as the host holds them: its gamepad's two (null for a control of the keys alone), its two keys (null for a control of player 2 or on, `player2.bind_a`: the keyboard is player 1's) and its toggle (null: none; its `bind_*` setting's), each the input's name (the gamepad's on the Button prompts' controller), whether they are its defaults, and the gamepad's inputs it can take (`{ code, name }`). Null for a key that is no control's.
+A control's inputs, as the host holds them: its gamepad's two (null for a control of the keys alone), its two keys (null for a control of player 2 or on, `player2.bind_a`: the keyboard is player 1's) and its toggle (null: none; its `bind_*` setting's), each the input's name (the gamepad's on the Button prompts' controller), whether they are its defaults, and the gamepad's inputs it can take (`{ code, id, name }`). A button's (the Switch's and Sprint) slots' rules too: each one's modifier, the input held first of a button combo (null none), and Hold (null for the other controls, and for another player's: their rules are player 1's alone). Null for a key that is no control's.
 
 | | |
 |---|---|
@@ -6703,7 +6703,7 @@ A control's inputs, as the host holds them: its gamepad's two (null for a contro
 | Since | 0.1 |
 | Feature | `settingsHost.binding` |
 | `key` | `string`: The binding's key (`bind_jump`). |
-| Returns | [`value`](#values): `{ pad, keys, toggle, isDefault, inputs }`, or null. |
+| Returns | [`value`](#values): `{ pad, keys, toggle, isDefault, inputs, padWith, keysWith, long }`, or null. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### bindQuestion()
@@ -6712,7 +6712,7 @@ A control's inputs, as the host holds them: its gamepad's two (null for a contro
 bindQuestion(key: string, slot: int, input: value) -> string
 ```
 
-The question to ask before an input is bound (`F7 is used by Jump.`), or `""` when no other control uses it: an input another control uses is never taken silently. Slots: 0 and 1 the gamepad's, 2 and 3 the keys, 4 the toggle.
+The question to ask before an input is bound (`F7 is used by Jump.`), or `""` when no other control uses it: an input another control uses is never taken silently. Slots: 0 and 1 the gamepad's, 2 and 3 the keys, 4 the toggle; then each input slot's rule, 5 and 6 the gamepad's Hold, 7 and 8 the keys', 9 and 10 the gamepad's modifier, 11 and 12 the keys'. A binding is its input, its modifier and Hold together: a slot's rule is asked about as its input is. A button's input slot takes a button combo too, its modifier first (`"zl+east"`, `"Ctrl+R"`, as a combo Keybind gives it): its whole binding, so one input alone takes its modifier away.
 
 | | |
 |---|---|
@@ -6721,8 +6721,8 @@ The question to ask before an input is bound (`F7 is used by Jump.`), or `""` wh
 | Since | 0.1 |
 | Feature | `settingsHost.bindQuestion` |
 | `key` | `string`: The binding's key. |
-| `slot` | `int`: The slot, 0 to 4. |
-| `input` | [`value`](#values): A gamepad's input by its code, a key by its name (`F7`), the toggle 0 or 1, null for none. |
+| `slot` | `int`: The slot, 0 to 12. |
+| `input` | [`value`](#values): A gamepad's input by its code or its place's name (`east`), a key by its name (`F7`), a button combo (`zl+east`, `Ctrl+R`), the toggle or Hold 0 or 1, null for none. |
 | Returns | `string`: The question (`""`: none). |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `SettingsHostError` |
 
@@ -6741,7 +6741,7 @@ Binds one input of a control. With `swap` false an input another control uses is
 | Since | 0.1 |
 | Feature | `settingsHost.bind` |
 | `key` | `string`: The binding's key. |
-| `slot` | `int`: The slot, 0 to 4. |
+| `slot` | `int`: The slot, 0 to 12, as `bindQuestion`'s. |
 | `input` | [`value`](#values): As `bindQuestion`'s. |
 | `swap` | `bool`: The player chose Swap. |
 | Returns | a Promise of `bool`: True once bound. |

@@ -80,6 +80,9 @@ static uint64_t act_step(int keys, uint64_t raw) { (void)keys, (void)raw; return
 static volatile LONG pad_count_now;
 static int sprint_now;
 static int sprint_read(void) { return sprint_now; }
+/* (Hold and button combos: no rule here; the host's part is host/tests/input/bound_keys.c's) */
+static struct { int ruled; } binds;
+static uint64_t press_pads(uint64_t raw, int *sprint) { (void)raw, (void)sprint; return 0; }
 static int32_t pad_aim[2];   /* (the pads' right stick, for the game's rules: host/tests/input/input_background.c's game-rules) */
 static uint64_t pad_word;
 static int32_t pad_move[2];

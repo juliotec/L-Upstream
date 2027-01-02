@@ -1821,8 +1821,10 @@ declare module "longshot/testing" {
      *  locked). */
     setRow(key: string, state: { value?: number; locked?: FakeMenuText }): this;
     /** System mods: a control's inputs as the host holds them (key: bind_a, bind_sprint...): two pad buttons (-1
-     *  none) and two keys (Windows virtual-key codes, 0 none); isDefault true when left out. */
+     *  none) and two keys (Windows virtual-key codes, 0 none); each slot's modifier and Hold, the pad's two then
+     *  the keys' (none and off when left out); isDefault true when left out. */
     setBinding(key: string, binding: { pad?: readonly [number, number]; keys?: readonly [number, number];
+      with?: readonly [number, number, number, number]; long?: readonly [boolean, boolean, boolean, boolean];
       isDefault?: boolean }): this;
     /** System mods: the host's input recordings. */
     setRecordings(recordings: FakeMenuRecordings): this;

@@ -25,6 +25,8 @@ pub mod out {
     pub const LISTENS_PAD: u32 = 4096;
     /// With [`LISTENS_PAD`]: whose controller, from this bit (0: player 1).
     pub const LISTENS_PLAYER_SHIFT: u32 = 16;
+    /// A key Keybind records a button combo (or its keys are still down): the keys held are asked for.
+    pub const KEYS_HELD: u32 = 16384;
 }
 
 /// `game_ui::input::nav`.
@@ -427,6 +429,9 @@ pub struct Present {
     /// The game's window is not in front (a window of its own, not headless): the controller is not the player's here,
     /// and a pad Keybind listening stops with no change rather than take a let-go that was never made.
     pub pad_lost: bool,
+    /// The keys held, a bit each by virtual-key code, for a key Keybind recording a button combo (`out::KEYS_HELD`):
+    /// all up unless the UI asked, the game in front.
+    pub keys_down: [u64; 4],
 }
 
 /// What a present's input says that the menu reads.
@@ -848,6 +853,12 @@ impl Menu {
             pad_lost: !self.front && !self.offscreen,
             ..Present::default()
         };
+        // (a key combo being recorded: whether its first key is still held, and when both are let go)
+        if self.front && self.flags & out::KEYS_HELD != 0 {
+            for vk in (1..256).filter(|&vk| down(vk)) {
+                p.keys_down[usize::try_from(vk >> 6).unwrap_or(0)] |= 1 << (vk & 63);
+            }
+        }
         p.host = host;
         let pressed = i.pad & !self.pad_present;
         self.pad_present = i.pad;

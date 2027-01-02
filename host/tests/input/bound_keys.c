@@ -1,6 +1,7 @@
 /* The controls as the host reads them (host/nn_hid.c), over fake key states and the game's table's stand-in: a mouse
    button only from a press made while captured and the capturing click let go, kept till let go (#1130, #1306), both pad
-   slots through one Hold/Toggle latch, the HUD shortcut owning its inputs, a read keeping its bindings, Alt+Enter no key. */
+   slots through one Hold/Toggle latch, the HUD shortcut owning its inputs, a read keeping its bindings, Alt+Enter no key;
+   with Hold and button combos, what each set hands the game's rules and the buttons and Sprint it takes back. */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,6 +50,20 @@ static uint64_t pad_raw_game;
 static int hud_toggles;
 void hos_gameplay_hud_toggle(void) { hud_toggles++; }
 static int key(int vk) { return held[vk & 255]; }
+/* (the game's rules, game.h game_binds_press: a spy giving back the slots a case sets; the rules themselves are
+   game/crates/binds' tests) */
+static int menu_holds;
+static int64_t ticks_now = 1234;
+static struct { int set, notes, away; uint64_t held[4]; int64_t ticks; uint32_t read; } asked;
+static uint64_t given_slots;
+uint64_t game_binds_press(const GameBinds *b, int set, const uint64_t *in, int64_t ticks, uint32_t read, int notes, int away) {
+    (void)b;
+    asked.set = set, asked.notes = notes, asked.away = away, asked.ticks = ticks, asked.read = read;
+    memcpy(asked.held, in, sizeof asked.held);
+    return given_slots;
+}
+int64_t hos_game_ticks(void) { return ticks_now; }
+static int hos_input_held(void) { return menu_holds; }
 #include "host/kmap_down.h"
 #include "cut/bound_keys.inc"
 
@@ -225,5 +240,37 @@ int main(void) {
     CHECK(bound_down(HOS_SW_A, 0));
     input_snapshot_active = 0;
     CHECK(!bound_down(HOS_SW_A, 0));
+
+    /* Hold and button combos: B with G held first (a key no control has), a rule; the HUD shortcut on the top button
+       and H */
+    release();
+    stub_binds_defaults();
+    stub_binds.ruled = 1, stub_binds.key_with[HOS_SW_B][0] = 'G';
+    stub_binds.pad[HOS_KEY_TOGGLE_HUD][0] = HOS_PAD_NORTH, stub_binds.key[HOS_KEY_TOGGLE_HUD][0] = 'H';
+    stub_binds.pad[HOS_KEY_SPRINT][0] = HOS_PAD_LSTICK;
+    binds_load();
+    input_snapshot_active = 1;
+    act_reads = 7;
+    /* the pads: their inputs but the shortcut's, once, by the game's clock; slot 1 of A and Sprint's back */
+    const uint64_t pads = 1ULL << HOS_PAD_EAST | 1ULL << HOS_PAD_NORTH | 1ULL << HOS_PAD_LSTICK;
+    given_slots = 1ULL << (2 * HOS_SW_A + 1) | 1ULL << (2 * HOS_KEY_SPRINT);
+    int sprint = 0;
+    CHECK(press_pads(pads, &sprint) == 1ULL << HOS_SW_A);
+    CHECK(asked.set == HOS_BIND_PAD && asked.held[0] == (pads & ~(1ULL << HOS_PAD_NORTH)) && !asked.held[1]);
+    CHECK(asked.read == 7 && asked.ticks == 1234 && !asked.notes && !asked.away);
+    CHECK(sprint == (SPRINT_PAD | SPRINT_L3));   /* (Sprint's slot on the left stick's press) */
+    row_play_waited = 1, menu_holds = 1;
+    press_pads(0, &sprint);
+    CHECK(asked.notes && asked.away);   /* (the ocarina waits for a note; the Insert menu has the input) */
+    row_play_waited = 0, menu_holds = 0;
+    /* the keys: each button's two and their modifiers, a mouse button as armed; not the shortcut's */
+    held['E'] = held['G'] = held['H'] = held[VK_LBUTTON] = 1;
+    given_slots = 1ULL << (2 * HOS_SW_B) | 1ULL << (2 * HOS_KEY_SPRINT + 1);
+    CHECK(press_keys(&sprint) == 1ULL << HOS_SW_B && sprint == SPRINT_KEY);
+    CHECK(asked.set == HOS_BIND_KEY);
+#define HANDED(vk) (asked.held[(vk) >> 6] >> ((vk) & 63) & 1)
+    CHECK(HANDED('E') && HANDED('G') && !HANDED('H'));
+    CHECK(!HANDED(VK_LBUTTON));   /* (not armed: not the game's) */
+    input_snapshot_active = 0;
     return fails != 0;
 }

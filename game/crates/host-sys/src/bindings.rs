@@ -79,6 +79,13 @@ pub const RS_WAYS: std::ops::RangeInclusive<i32> = binds::pad::RS_UP..=binds::pa
 /// (host/prompts_binds.c), the other notes then on [`RS_WAYS`]' discs, the C buttons' arrows. A picture, never an input.
 pub const N64_A: i32 = binds::pad::N64_A;
 
+/// Whether a control's slots take Hold and a button combo: player 1's Switch buttons and Sprint (`binds::has_rules`).
+/// Another player's ([`PLAYER`] on) take none: the host steps the rules for player 1's inputs alone.
+#[must_use]
+pub fn has_rules(button: i32) -> bool {
+    usize::try_from(button).is_ok_and(|b| b < binds::N && binds::has_rules(b))
+}
+
 /// Whether a control has a Toggle column: the Switch's buttons but Plus and Minus, and Sprint.
 #[must_use]
 pub fn has_toggle(button: i32) -> bool {
@@ -157,6 +164,10 @@ impl PadSlots {
         let mut b = crate::ffi::GameBinds {
             pad: [[-1; 2]; binds::N],
             key: [[0; 2]; binds::N],
+            pad_with: [[-1; 2]; binds::N],
+            key_with: [[0; 2]; binds::N],
+            long: [0; binds::N],
+            ruled: 0,
             sprint_resets: 0,
             sprint: 0,
             sprint_toggle: 0,
@@ -225,7 +236,8 @@ pub fn conflicts(set: Set, button: i32, slot: i32, code: i32) -> u64 {
 }
 
 /// A binding's slots and the values that name them (the Controls grid's): slot 0 and 1 the gamepad's,
-/// 2 and 3 the keys, 4 the Toggle.
+/// 2 and 3 the keys, 4 the Toggle, then each input slot's rule (Hold and button combos): 5 to 8 its Hold, 9 to
+/// 12 its modifier.
 pub mod slot {
     /// The gamepad's first and second inputs.
     pub const PAD: [u16; 2] = [0, 1];
@@ -233,6 +245,16 @@ pub mod slot {
     pub const KEY: [u16; 2] = [2, 3];
     /// The Toggle (a code: 0 off, 1 on).
     pub const TOGGLE: u16 = 4;
+    /// The gamepad's slots' Hold (0 off, 1 on).
+    pub const PAD_LONG: [u16; 2] = [5, 6];
+    /// The keys' slots' Hold.
+    pub const KEY_LONG: [u16; 2] = [7, 8];
+    /// The gamepad's slots' modifier (a gamepad's input; none clears it).
+    pub const PAD_WITH: [u16; 2] = [9, 10];
+    /// The keys' slots' modifier (a key).
+    pub const KEY_WITH: [u16; 2] = [11, 12];
+    /// The last slot.
+    pub const LAST: u16 = 12;
     /// Or'd into a value: the question to ask first when another control uses the input.
     pub const ASK: i32 = 1 << 25;
     /// Or'd into a value: the player said Rebind.
@@ -243,6 +265,53 @@ pub mod slot {
     pub fn value(slot: u16, code: Option<u16>) -> i32 {
         (i32::from(slot) << 16) | i32::from(code.unwrap_or(0xFFFF))
     }
+}
+
+/// A slot's rule (Hold and button combos): its modifier (-1 none for the gamepad, 0 for the keys) and Hold.
+#[must_use]
+pub fn rule(set: Set, button: i32, slot: i32) -> (i32, bool) {
+    let (mut with, mut long) = (0, 0);
+    // SAFETY: both live for the call; the game checks every value.
+    unsafe { crate::host::game_binding_rule(set as i32, button, slot, &mut with, &mut long) };
+    (with, long != 0)
+}
+
+/// The controls (a bit each) that have the binding a slot would make with input `code` (-1 or 0 none: its rule waits
+/// for one), modifier `with` (-1 or 0 none) and Hold `long`; 0 none.
+#[must_use]
+pub fn rule_conflicts(set: Set, button: i32, slot: i32, code: i32, with: i32, long: bool) -> u64 {
+    rebind_rule(set, button, slot, [code, with], long, REBIND_PROBE).1
+}
+
+/// A slot's input `code` set with its rule, modifier `with` (-1 or 0 none) and Hold `long`, when no other control has
+/// the binding they make, or `swap`: each that did gets the slot's old one. A slot with no input keeps the rule for the
+/// input chosen next; a control without rules takes none.
+pub fn bind_rule(set: Set, button: i32, slot: i32, code: i32, with: i32, long: bool, swap: bool) -> Bound {
+    let (done, conflicts) = rebind_rule(set, button, slot, [code, with], long, 0);
+    if done {
+        return Bound::Done;
+    }
+    if conflicts == 0 {
+        return Bound::Refused;
+    }
+    if !swap {
+        return Bound::Taken;
+    }
+    if rebind_rule(set, button, slot, [code, with], long, conflicts | REBIND_SWAP).0 {
+        Bound::Done
+    } else {
+        Bound::Taken
+    }
+}
+
+/// `game_rebind_rule` (`[code, with]`): whether it changed, and the controls with the same binding.
+fn rebind_rule(set: Set, button: i32, slot: i32, [code, with]: [i32; 2], long: bool, approved: u64) -> (bool, u64) {
+    let mut out = 0u64;
+    // SAFETY: out lives for the call; the game checks every value.
+    let done = unsafe {
+        crate::host::game_rebind_rule(set as i32, button, slot, code, with, i32::from(long), approved, &mut out)
+    };
+    (done != 0, out)
 }
 
 /// `HOS_REBIND_ONE_KEY`: a key binds that slot alone.
@@ -489,6 +558,8 @@ pub mod fake {
     #[derive(Default)]
     pub(crate) struct Binds {
         pub(crate) binds: BTreeMap<(i32, i32, i32), i32>,
+        /// Each slot's rule: its modifier and Hold.
+        pub(crate) rules: BTreeMap<(i32, i32, i32), (i32, bool)>,
         pub(crate) changed: BTreeSet<i32>,
         pub(crate) generation: u32,
         pub(crate) switch2_pro: bool,
@@ -520,6 +591,11 @@ pub mod fake {
     /// A control's slot bound to `code`.
     pub fn bind(set: Set, button: i32, slot: i32, code: i32) {
         with(|b| b.binds.insert((set as i32, button, slot), code));
+    }
+
+    /// A control's slot's rule: its modifier (-1 or 0 none) and Hold.
+    pub fn rule(set: Set, button: i32, slot: i32, modifier: i32, long: bool) {
+        with(|b| b.rules.insert((set as i32, button, slot), (modifier, long)));
     }
 
     /// Whether a control's inputs are its defaults (true until said).

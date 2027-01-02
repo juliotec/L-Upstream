@@ -485,7 +485,7 @@ primitives are Rust's; the kit (`Button`, `Toggle`, `Row`, `Card` ...) is TypeSc
 | `List` | `count`, `itemSize` (virtual px along it), `first` (the index of its first child), `selected`, `onPress`, `onChange`, `onRange`, `clickSelectsFirst` (a click presses only when it went down on the selected row and that row is still selected as it is let go: on another row it only selects it, on the blank it does nothing) | the items from `first` |
 | `Slider` | `value`, `min`, `max`, `step`, `commitOnRelease`, the input props, `onChange` | none |
 | `Choice` | `options` (texts), `value` (an index), the input props, `onChange` | none |
-| `Keybind` | `value` (a key's name), `pad`, the input props, `onChange` | none |
+| `Keybind` | `value` (a key's name), `pad`, `combo` (a button combo: the first input held, then a second), the input props, `onChange`, `onHeld` (a combo's first input held while it listens) | none |
 | `TextInput` | `value`, `placeholder`, `maxLength`, `multiline`, `password` (a dot for each letter, none to copy), the input props, `onChange`, `onSubmit` | none |
 | `Scroll` | `axis` (`"block"`, `"inline"`, `"both"`), `follow` (`"none"`, `"end"`) | any |
 | `Canvas` | `onPointer` (its commands by `draw`) | none |

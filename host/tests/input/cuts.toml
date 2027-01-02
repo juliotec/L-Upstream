@@ -56,7 +56,7 @@ parts = [{block = "static int keyboard_counts("}, {between = ["enum { WHEEL_UP",
          {between = ["static int mouse_armed[5], mouse_counts[5];", "/* screen: one of the game's"]},
          {block = "static void mouse_buttons_arm_screen("}, {block = "static void mouse_buttons_arm("},
          {between = ["static int pause_space_reserved;", "\n"]},
-         {block = "static int bound_down("}, {block = "static uint64_t hud_pad_mask("}, {block = "static void hud_shortcut("},
+         {block = "static int bound_key_down("}, {block = "static int bound_down("}, {block = "static uint64_t hud_pad_mask("}, {block = "static void hud_shortcut("},
          {block = "static void row_plays("}, {block = "static uint64_t row_play_word("},
          {block = "static uint64_t act_step("}, {block = "static uint64_t pads_for_game("}, {block = "static void read_input("}]
 
@@ -106,7 +106,7 @@ replace = [["            input_source = HS_SOURCE_BEHIND;", "            input_s
 
 [[input_hid_read.mutant]]
 name = "Ctrl+Space also fires the normal Space binding"
-replace = [["if (vk == 0x20 && pause_space_reserved) continue;", "if (i == HOS_KEY_TOGGLE_HUD && vk == 0x20 && pause_space_reserved) continue;"]]
+replace = [["if (vk == 0x20 && pause_space_reserved) return 0;", "if (i == HOS_KEY_TOGGLE_HUD && vk == 0x20 && pause_space_reserved) return 0;"]]
 
 [[input_hid_read.mutant]]
 name = "a held pause reorder chord disappears after the first recorded frame"
@@ -118,7 +118,7 @@ replace = [["pause_space_reserved = (GetAsyncKeyState(0x20) & 0x8000) != 0;", "p
 
 [[input_hid_read.mutant]]
 name = "Ctrl+Space also toggles a HUD shortcut bound to Space"
-replace = [["if (vk == 0x20 && pause_space_reserved) continue;", "if (i != HOS_KEY_TOGGLE_HUD && vk == 0x20 && pause_space_reserved) continue;"]]
+replace = [["if (vk == 0x20 && pause_space_reserved) return 0;", "if (i != HOS_KEY_TOGGLE_HUD && vk == 0x20 && pause_space_reserved) return 0;"]]
 
 [[input_hid_read.mutant]]
 name = "the pads are read behind another window without Controller in background"
@@ -267,7 +267,8 @@ source = "host/display.c"
 between = ["case WM_SYSCOMMAND:   /* (as the game window's", "    case "]
 end_first = true
 
-# (test_bound_keys: the host's copy of the bindings, the mouse's buttons, the pads' buttons and the HUD shortcut)
+# (test_bound_keys: the host's copy of the bindings, the mouse's buttons, the pads' buttons and the HUD shortcut; Hold
+# and button combos' reads, the inputs each set hands the game's rules and the buttons it takes back)
 [bound_keys]
 source = "host/nn_hid.c"
 parts = [{between = ["static volatile LONG toggle_reset, hud_bind_generation;", "static int sampled_pad(int i, int k) {"]},
@@ -275,7 +276,24 @@ parts = [{between = ["static volatile LONG toggle_reset, hud_bind_generation;", 
          {between = ["static GameRowPlay row_play_rows;", "/* The shortcut owns its physical inputs"]},
          {block = "static uint64_t hud_pad_mask("}, {block = "static uint64_t bound_pad_buttons("},
          {between = ["static int mouse_vk_slot(", "static int bound_down("]}, {block = "static int bound_down("},
-         {block = "static void hud_shortcut("}]
+         {block = "static void hud_shortcut("}, {between = ["enum { SPRINT_KEY = 1", "\n"]},
+         {between = ["/* ---- (longshot) Hold and button combos", "uint64_t hos_flight_input(void) {"]}]
+
+[[bound_keys.mutant]]
+name = "the HUD shortcut's inputs reach the rules"
+replace = [["const uint64_t held[4] = {raw & ~hud_pad_mask() & ~row_play_pads};", "const uint64_t held[4] = {raw & ~row_play_pads};"]]
+
+[[bound_keys.mutant]]
+name = "a key's modifier is not handed over"
+replace = [["for (int k = 0; k < 4 && (i < HOS_SW_N", "for (int k = 0; k < 2 && (i < HOS_SW_N"]]
+
+[[bound_keys.mutant]]
+name = "the Insert menu's hold of the input is not said"
+replace = [["row_play_waited,\n                                        hos_input_held());", "row_play_waited, 0);"]]
+
+[[bound_keys.mutant]]
+name = "the ocarina's wait for a note is not said"
+replace = [["act_reads, row_play_waited,", "act_reads, 0,"]]
 
 # (batch 31-32: an SDL key-down reaches the key press queue on Linux)
 [kpq_api]
@@ -628,12 +646,13 @@ replace = [["game_walk_read(bound_down(HOS_KEY_WALK, 1), !hos_input_held())", "g
 # (in_play: the In play controls' inputs, taken from their Switch buttons)
 [input_in_play]
 source = "host/nn_hid.c"
-parts = [{block = "static int bound_down("}, {block = "static uint64_t hud_pad_mask("},
-         {block = "static uint64_t bound_pad_buttons("}, {block = "static uint64_t act_step("}]
+parts = [{block = "static int bound_key_down("}, {block = "static int bound_down("},
+         {block = "static uint64_t hud_pad_mask("}, {block = "static uint64_t bound_pad_buttons("},
+         {block = "static uint64_t act_step("}]
 
 [[input_in_play.mutant]]
 name = "a key an In play control took presses its own button too"
-replace = [["if (i < HOS_SW_N && act_taken_keys[vk]) continue;", ""]]
+replace = [["if (i < HOS_SW_N && act_taken_keys[vk]) return 0;", ""]]
 
 [[input_in_play.mutant]]
 name = "a gamepad's input an In play control took presses its own button too"

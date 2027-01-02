@@ -54,6 +54,8 @@ const GAME_EXPORTS: &[&str] = &[
     "game_binding_is_default",
     "game_binding_reset",
     "game_rebind_control",
+    "game_binding_rule",
+    "game_rebind_rule",
     "game_bind",
 ];
 

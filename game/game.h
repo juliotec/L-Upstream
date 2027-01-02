@@ -349,6 +349,14 @@ typedef struct GameBinds {
     int8_t pad[38][2];
     // The keys.
     uint8_t key[38][2];
+    // Each slot's modifier, the gamepad's: an input held first, -1 none (Hold and button combos).
+    int8_t pad_with[38][2];
+    // The keys': a key held first, 0 none.
+    uint8_t key_with[38][2];
+    // Each control's Hold slots: bits 0 and 1 the gamepad's, 2 and 3 the keys'.
+    uint8_t long_[38];
+    // 1 when any slot has a modifier or Hold: the host's reads go through `game_binds_press`.
+    uint8_t ruled;
     // Moves on when Sprint's control is reset.
     uint32_t sprint_resets;
     // The Sprint row: 1 on.
@@ -894,6 +902,48 @@ int game_binding_is_default(int button);
 
 // One control's inputs back to its defaults.
 void game_binding_reset(int button);
+
+// A control's slot's rule (Hold and button combos): `set` 0 the gamepad's, 1 the keys'; `with` the modifier (-1
+// none for the gamepad, 0 for the keys), `long` 1 Hold. Player 1's alone: the host steps the rules for player 1's
+// inputs, and another player's controls (`GamePlayerControls`) carry none. Any thread.
+//
+// # Safety
+//
+// `with` and `long` are null or writable.
+void game_binding_rule(int set, int button, int slot, int *with, int *long_);
+
+// A slot's input and rule set together as a rebind asks first (`binds::Table::rebind_combo`): `code` the input (-1 or
+// 0 none: the rule waits for one), `with` the modifier held first (-1 or 0 none), `long` 1 Hold, `approved` as
+// `game_rebind_control`'s. 1 when it changed, `conflicts` the controls with the same binding. Player 1's alone
+// (`game_binding_rule`): another player's is refused.
+//
+// # Safety
+//
+// `conflicts` is null or writable.
+int game_rebind_rule(int set,
+                     int button,
+                     int slot,
+                     int code,
+                     int with,
+                     int long_,
+                     uint64_t approved,
+                     uint64_t *conflicts);
+
+// One read of the controllers through the rules (`binds::press`): `binds` the host's copy, `set` 0 the gamepad's inputs
+// (`HOS_PAD_*`), 1 the keys (Windows key codes); `held` the inputs down, 4 words of a bit each; `ticks` the game's clock
+// (1/60 s); `read` the host's count of its reads; `notes` 1 while the ocarina waits for a note; `away` 1 while the
+// Insert menu has the inputs. Returns the slots down, bit 2 × control + slot. The controller's thread.
+//
+// # Safety
+//
+// `binds` and `held` are null or readable (4 words).
+uint64_t game_binds_press(const struct GameBinds *binds,
+                          int set,
+                          const uint64_t *held,
+                          int64_t ticks,
+                          uint32_t read,
+                          int notes,
+                          int away);
 
 // game/game.h `game_builder_said`: what the builder decided for this start ([`said_text`]'s `key`), from its
 // `hello` (the channel opened now when it is not yet: the host's C asks before `game_init`, its settings file

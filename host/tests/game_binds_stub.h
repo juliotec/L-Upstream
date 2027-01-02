@@ -10,6 +10,10 @@
 typedef struct GameBinds {
     int8_t pad[HOS_KEY_N][2];
     uint8_t key[HOS_KEY_N][2];
+    int8_t pad_with[HOS_KEY_N][2];   /* (Hold and button combos: each slot's modifier, -1 none; a key's 0 none) */
+    uint8_t key_with[HOS_KEY_N][2];
+    uint8_t long_press[HOS_KEY_N];   /* (game.h's `long`) */
+    uint8_t ruled;
     uint32_t sprint_resets;
     uint8_t sprint, sprint_toggle;
 } GameBinds;
@@ -28,6 +32,7 @@ static void stub_binds_defaults(void) {
     for (int i = 0; i < HOS_KEY_N; i++) {
         stub_binds.pad[i][0] = i < HOS_SW_N ? pad[i] : -1;
         stub_binds.pad[i][1] = -1;
+        stub_binds.pad_with[i][0] = stub_binds.pad_with[i][1] = -1;
         memcpy(stub_binds.key[i], key[i], 2);
     }
     stub_binds_generation++;

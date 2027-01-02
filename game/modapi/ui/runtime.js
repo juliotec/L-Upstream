@@ -2048,7 +2048,7 @@
 
   const HANDLER_OF = { press: "onPress", change: "onChange", submit: "onSubmit", focus: "onFocus", blur: "onBlur",
     close: "onClose", layout: "onLayout", move: "onMove", resize: "onResize", pointer: "onPointer", open: "onOpen",
-    reset: "onReset", range: "onRange", help: "onHelp", reorder: "onReorder", grab: "onGrab" };
+    reset: "onReset", range: "onRange", help: "onHelp", reorder: "onReorder", grab: "onGrab", held: "onHeld" };
   // (the host's events of its own, not of the player's input (a node laid out, a mount's time out, a List's rows in
   //  view changed, which its data changing does as well as a scroll): what they change renders with the usual slice;
   //  the rest (a press, a change, the focus moved, a tab chosen) with the bigger one)
