@@ -70,6 +70,7 @@
 #include "flat_map.h"
 #include "settings/options.h"          // (opts.anisotropy: the Anisotropic filtering row; resolution_scale)
 #include "settings/settings.h"         // (settings_now().game_aa: the Anti-aliasing row)
+#include "ssao_skip.h"                 // (settings_now().ambient_occlusion: opt-in SSAO toggle)
 #include "base_colour_push.h"
 #include "vk_program_hooks.h"   // (longshot: the mods' program hooks, gfx.programs)
 #include "material_keys.h"
@@ -22481,6 +22482,41 @@ static bool rt_ssao_stand_in(const NvnState& s, const Program& p) {
     texture_view_of(handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, &level);
     return out && rt::mask_ssao_stand_in(p.key, out, level, 0);
 }
+/// Leaves out the game's SSAO compute dispatches (role `ssao`) when Ambient occlusion is Off (and RT AO does not own the
+/// image), clearing the R8 output image to 1.0 (unoccluded) so the combine pass never reads stale occlusion.
+static bool ssao_left_out(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
+    const bool is_ssao = (program_roles(p) & game_shaders::bit(game_shaders::Role::Ssao)) != 0;
+    if (!ssao_skip::should_skip(is_ssao, settings_now().ambient_occlusion == 0, (rt::mode() & rt::kAO) != 0))
+        return false;
+    if (p.stages.empty() || p.stages[0].info.image_descriptors.size() != 1 ||
+        p.stages[0].info.image_descriptors[0].count != 1)
+        return false;
+    const Stage& st = p.stages[0];
+    const auto& od = st.info.image_descriptors[0];
+    const uint32_t handle = handle_of(s, st, od, 0);
+    if (!handle) return false;
+    Texture* out = nullptr;
+    uint32_t level = 0;
+    // Resolve without ViewUse::Storage so DCC-eligible R8 targets neither allocate a shadow image nor drop DCC for a clear.
+    texture_view_of(handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, VK_FORMAT_UNDEFINED, &out, &level);
+    if (!out || !out->image || out->format != VK_FORMAT_R8_UNORM || out->aspect != VK_IMAGE_ASPECT_COLOR_BIT ||
+        !(out->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) || out->samples != VK_SAMPLE_COUNT_1_BIT)
+        return false;
+    end_pass(cmd);
+    full_barrier(cmd);
+    const VkClearColorValue unoccluded{{1.0f, 1.0f, 1.0f, 1.0f}};
+    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, level, 1, 0, out->eyes};
+    const bool dcc = is_dcc_color_texture(out);
+    const VkImageLayout clear_layout = dcc ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+    texture_transition_layout(cmd, out, clear_layout, dcc && level == 0 && out->levels == 1 && out->layers == 1);
+    vkCmdClearColorImage(cmd, out->image, clear_layout, &unoccluded, 1, &range);
+    full_barrier(cmd);
+    texture_written(out);
+    static std::atomic<bool> told{false};
+    if (!told.exchange(true, std::memory_order_relaxed))
+        logf("vk: ambient occlusion: game SSAO dispatches left out (cleared to 1.0)");
+    return true;
+}
 /// (longshot, RX_VK_STRETCH_GFX) Whether a dispatch is a candidate for the Upscaler=Off graphics stretch stand-in
 /// onto a DCC-compressed output target, so build_descriptors() avoids ViewUse::Storage shadow allocation.
 static bool temporal_off_gfx_candidate(const Program& p) {
@@ -26061,6 +26097,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
         }
     }
     if (game_aa_left_out(cmd, s, *cp)) return;
+    if (ssao_left_out(cmd, s, *cp)) return void(st_dispatches++);
     dclock.key = cp->key;
     texture_watch_prog(cp->key);
     {   // (longshot, RX_VK_LOG_PUSH=<key prefix>: once, that program's push constants and the c0 words it reads)

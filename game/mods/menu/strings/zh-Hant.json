@@ -1105,6 +1105,8 @@
   "Ray tracing": "光線追蹤",
   "[EXPERIMENTAL] Sets the rows of the Ray tracing settings page: Low traces ambient occlusion and the sun's shadows, Medium adds bounced light and reflections, High every part, each for more GPU time. Custom: the rows were set by hand. Applies at once.": "[實驗性] 設定「光線追蹤設定」頁面的各項：低追蹤環境光遮蔽和太陽陰影，中加入反彈光和反射，高追蹤所有部分，每級都更耗 GPU 時間。自訂：各項為手動設定。立即生效。",
   "Ray-traced ambient occlusion": "光線追蹤環境光遮蔽",
+  "Ambient occlusion": "環境光遮蔽",
+  "Adds soft shading in corners and creases (SSAO). Off can improve performance on lower-end graphics cards. Changes at once.": "為角落和縫隙加入柔和陰影（SSAO）。關閉後可在效能較低的顯示卡上提升效能。立即套用。",
   "[EXPERIMENTAL] Contact shadows in corners, under characters and plants, traced against the scene in place of the game's screen-space occlusion. Ultra traces every pixel with all its rays; High halves the rays, Medium traces at half the resolution and Low does both, for less GPU time. Applies at once.": "[實驗性] 牆角、角色和植物下方的接觸陰影，針對場景追蹤，取代遊戲的螢幕空間遮蔽。極高以全部光線追蹤每個像素；高將光線減半，中以一半解析度追蹤，低兩者兼用，以減少 GPU 時間。立即生效。",
   "Ray-traced sun shadows": "光線追蹤太陽陰影",
   "[EXPERIMENTAL] The sun's shadows traced in place of the game's, for the world, the characters, the leaves and the grass: sharp at their caster and softer further away. Applies at once.": "[實驗性] 以追蹤的太陽陰影取代遊戲的陰影，涵蓋世界、角色、樹葉和草：靠近投影物處銳利，越遠越柔和。立即生效。",

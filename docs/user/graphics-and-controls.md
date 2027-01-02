@@ -132,6 +132,7 @@ preset.
 | | VRS focal protection | Off, On (applies at once; shown while adaptive Variable Rate Shading is active): keeps Link, your Z-target, and Navi's attention target at full 1x1 detail while Variable Rate Shading is active | On |
 | | Bloom resolution | 50%, 75%, Original, Auto (scales smoothly from 50% at 2 GB to 100% at 3.5 GiB on discrete GPUs; Original elsewhere) | Auto |
 | | Depth of field | Off, On: blurs distant scenery and out-of-focus areas in gameplay and cutscenes (changes at once) | On |
+| | Ambient occlusion | On, Off: adds soft shading in corners and creases (SSAO). Off can improve performance on lower-end graphics cards (changes at once) | On |
 | | Shadow resolution | Auto (for the card's memory), Game's (1600), High (2200), Highest (3072 at 16:9, the game's own highest; on a picture wider than 16:9 larger, 4512 at 21:9 and 5120 at 32:9): the sun's shadow maps, applies at once; Highest also keeps the nearest shadows from shimmering as much | Auto |
 | | Steady sun shadows | Off, With Highest, Always: keeps the nearest sun shadows from shimmering as you turn, by fitting them on whole texels independent of the camera; below Highest the steady square is coarser standing still, so the default keeps it to Highest | With Highest |
 | | Character shadow bias | A depth bias `<units>,<slope>` on the characters' own shadow maps, so characters and ferns do not shadow themselves black in the shade; units 0 or less: the game's own (for this run only) | `250000,0` |

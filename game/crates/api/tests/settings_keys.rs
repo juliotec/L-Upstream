@@ -347,6 +347,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("mesh_strict_fmul", "&env:RX_VK_MESH_STRICT_FMUL"),
     ("bc_copy_per_layer", "&env:RX_VK_BC_COPY_PER_LAYER"),
     ("a2c_in_pipeline", "&env:RX_VK_A2C_IN_PIPELINE"),
+    ("ambient_occlusion", "&opts.ambient_occlusion"),
     ("fsr4_tune", "&env:RX_VK_FSR4_TUNE"),
     ("position_invariant", "&env:RX_VK_NO_INVARIANT"),
     ("capture_spare_mb", "&env:RX_VK_CAP_SPARE_MB"),

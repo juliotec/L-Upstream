@@ -84,3 +84,8 @@ final-pass 73320e720a317817
 
 # Volumetric fog light injection receiving c0[3] frame_id (RX_VK_FOG_TEMPORAL)
 fog-temporal 27ee9883e2a20323
+
+# Screen-space ambient occlusion (SSAO) generate and blur compute dispatches into half-res R8
+ssao 171c34b219c9c1a5
+ssao de8569e5db7cab73
+ssao bf75a6300919b337

@@ -504,6 +504,7 @@ mod tests {
             assert_eq!(get("system/detail", key).as_deref(), Some("2"), "{key} must use Original");
         }
         assert_eq!(get("system/detail", "depth_of_field").as_deref(), Some("1"));
+        assert_eq!(get("system/graphics", "ambient_occlusion").as_deref(), Some("0"));
         assert!(get("system/shadows", "shadow_resolution").is_some());
         assert!(get("system/graphics", "fullscreen").is_none(), "the player's screen");
         for key in

@@ -39,6 +39,7 @@ share a stage.
 | `linear-input` | An `upscaler` or `upscaler-full` whose input is linear light. The others' is its square root, which they square back | Takes the square root before an engine gets it |
 | `aa-edges` | The dispatch that finds the edges for the game's own anti-aliasing | As `aa-weights`, so no edge of an earlier frame is blended |
 | `aa-weights` | The dispatch, or the draw into a target the game has cleared, that makes the blend weights of the game's own anti-aliasing | Leaves it out (a dispatch's image cleared) while the Anti-aliasing row is Off or DLSS draws the upscale (`game_aa_left_out`) |
+| `ssao` | A compute dispatch of the game's screen-space ambient occlusion (generate or blur) writing an R8 image | Leaves it out (output cleared to `1.0`) while the Ambient occlusion row is Off and ray-traced AO does not own the image (`ssao_left_out`) |
 | `final-pass` | The fragment code of the picture's last pass, with the exposure at `0x38` of its constant buffer 3 | Logs that exposure (`RX_VK_EXPOSURE_LOG`) |
 
 ### Surfaces that move by a rule of their own

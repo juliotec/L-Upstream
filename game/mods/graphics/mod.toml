@@ -64,6 +64,19 @@ abi = ["renderer"]
 place = { tab = "graphics", section = "detail", after = "variable_rate_shading", order = -9 }
 
 [[settings]]
+id = "ambient_occlusion"
+lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
+type = "choice"
+options = ["On", "Off"]
+default = 0
+label = "Ambient occlusion"
+help = "Adds soft shading in corners and creases (SSAO). Off can improve performance on lower-end graphics cards. Changes at once."
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "graphics", section = "detail", after = "depth_of_field" }
+
+[[settings]]
 id = "fullscreen"
 switch = "HOS_FULLSCREEN"
 type = "toggle"

@@ -139,6 +139,7 @@ settings = [
     "system/gameplay:save",
     "system/gameplay:scan_tag",
     "system/gameplay:tap_tag",
+    "system/graphics:ambient_occlusion",
     "system/graphics:dlss_pre_bloom",
     "system/graphics:game_aa",
     "system/graphics:headset",

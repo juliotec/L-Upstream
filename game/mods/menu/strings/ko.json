@@ -1108,6 +1108,8 @@
   "Ray tracing": "레이 트레이싱",
   "[EXPERIMENTAL] Sets the rows of the Ray tracing settings page: Low traces ambient occlusion and the sun's shadows, Medium adds bounced light and reflections, High every part, each for more GPU time. Custom: the rows were set by hand. Applies at once.": "[실험적] 레이 트레이싱 설정 페이지의 항목을 설정합니다: 낮음은 앰비언트 오클루전과 태양 그림자를 추적하고, 중간은 반사광과 반사를 더하며, 높음은 모든 부분을 추적합니다. 단계마다 GPU 시간이 늘어납니다. 사용자 지정: 항목을 직접 설정했습니다. 즉시 적용됩니다.",
   "Ray-traced ambient occlusion": "레이 트레이싱 앰비언트 오클루전",
+  "Ambient occlusion": "앰비언트 오클루전",
+  "Adds soft shading in corners and creases (SSAO). Off can improve performance on lower-end graphics cards. Changes at once.": "모서리와 틈새에 부드러운 음영을 더합니다(SSAO). 끄면 저사양 그래픽 카드에서 성능이 향상될 수 있습니다. 즉시 적용됩니다.",
   "[EXPERIMENTAL] Contact shadows in corners, under characters and plants, traced against the scene in place of the game's screen-space occlusion. Ultra traces every pixel with all its rays; High halves the rays, Medium traces at half the resolution and Low does both, for less GPU time. Applies at once.": "[실험적] 구석, 캐릭터와 식물 아래의 접촉 그림자를 게임의 화면 공간 오클루전 대신 장면에 대해 추적합니다. 울트라는 모든 픽셀을 모든 광선으로 추적하고, 높음은 광선을 절반으로, 중간은 절반 해상도로 추적하며, 낮음은 둘 다 적용해 GPU 시간을 줄입니다. 즉시 적용됩니다.",
   "Ray-traced sun shadows": "레이 트레이싱 태양 그림자",
   "[EXPERIMENTAL] The sun's shadows traced in place of the game's, for the world, the characters, the leaves and the grass: sharp at their caster and softer further away. Applies at once.": "[실험적] 게임의 그림자 대신 태양 그림자를 추적합니다. 월드, 캐릭터, 나뭇잎, 풀이 대상이며, 그림자를 드리우는 물체 가까이에서는 선명하고 멀어질수록 부드럽습니다. 즉시 적용됩니다.",

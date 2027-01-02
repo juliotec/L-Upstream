@@ -46,7 +46,8 @@ namespace lsvk::game_shaders {
     R(Letters, "letters", "coverage border", true)                                                                  \
     R(MeshNoCull, "mesh-no-cull", "", true)                                                                         \
     R(Own, "own", "", true)                                                                                           \
-    R(FogTemporal, "fog-temporal", "", false)
+    R(FogTemporal, "fog-temporal", "", false)                                                                         \
+    R(Ssao, "ssao", "", false)
 
 enum class Role : uint8_t {
 #define R(id, word, values, translated) id,

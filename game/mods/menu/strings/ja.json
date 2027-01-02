@@ -1105,6 +1105,8 @@
   "Ray tracing": "レイトレーシング",
   "[EXPERIMENTAL] Sets the rows of the Ray tracing settings page: Low traces ambient occlusion and the sun's shadows, Medium adds bounced light and reflections, High every part, each for more GPU time. Custom: the rows were set by hand. Applies at once.": "[実験的] レイトレーシング設定ページの各項目を設定します：低は環境光遮蔽と太陽の影をトレースし、中はバウンス光と反射を加え、高はすべてをトレースします。いずれもGPU時間が増えます。カスタム：項目が手動で設定されています。すぐに適用されます。",
   "Ray-traced ambient occlusion": "レイトレーシング環境光遮蔽",
+  "Ambient occlusion": "環境光遮蔽",
+  "Adds soft shading in corners and creases (SSAO). Off can improve performance on lower-end graphics cards. Changes at once.": "角やすき間に柔らかな陰影を加えます（SSAO）。オフにすると低性能なグラフィックスカードでパフォーマンスが向上することがあります。すぐに反映されます。",
   "[EXPERIMENTAL] Contact shadows in corners, under characters and plants, traced against the scene in place of the game's screen-space occlusion. Ultra traces every pixel with all its rays; High halves the rays, Medium traces at half the resolution and Low does both, for less GPU time. Applies at once.": "[実験的] 角やキャラクター、植物の下の接触影を、ゲームのスクリーンスペース遮蔽の代わりにシーンに対してトレースします。ウルトラはすべてのピクセルを全レイでトレースし、高はレイを半分に、中は半分の解像度でトレース、低はその両方でGPU時間を減らします。すぐに適用されます。",
   "Ray-traced sun shadows": "レイトレーシング太陽の影",
   "[EXPERIMENTAL] The sun's shadows traced in place of the game's, for the world, the characters, the leaves and the grass: sharp at their caster and softer further away. Applies at once.": "[実験的] ゲームの影の代わりに太陽の影をトレースします。世界、キャラクター、葉、草が対象で、影を落とす物の近くでは鋭く、遠くでは柔らかくなります。すぐに適用されます。",
