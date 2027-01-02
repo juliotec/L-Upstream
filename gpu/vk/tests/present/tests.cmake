@@ -40,6 +40,12 @@ ls_test(present_gate_hidden SOURCES present_gate_hidden.cpp NO_DOCTEST CUTS gate
 ls_test(present_semaphores SOURCES present_semaphores.cpp CUTS sem_reflex_reset sem_retire sem_loss sem_tail sem_close sem_start_guard
         sem_commit sem_acquire_loss sem_present_loss sem_begin sem_signal sem_wait
         FLAGS -O1 "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"" -w TIMEOUT 120)
+# (the Fullscreen mode row: exclusive fullscreen asked only while fullscreen and in front, and done without when refused)
+set(fse_cuts CUTS fse_key fse_reflex_info sem_retire sem_loss sem_begin)
+ls_test(fullscreen_exclusive SOURCES fullscreen_exclusive.cpp ${fse_cuts} fse_tail_linux DEFINES LONGSHOT_TEST_WINDOWS=0
+        FLAGS -Wno-unused-function -Wno-unused-variable -Wno-missing-field-initializers -Wno-builtin-macro-redefined WARN)
+ls_test(fullscreen_exclusive_win SOURCES fullscreen_exclusive.cpp ${fse_cuts} fse_tail DEFINES LONGSHOT_TEST_WINDOWS=1
+        FLAGS -Wno-unused-function -Wno-unused-variable -Wno-missing-field-initializers -Wno-builtin-macro-redefined WARN)
 # (batch 22: the surface format by its colour space)
 ls_test(swapchain_colorspace SOURCES swapchain_colorspace.cpp)
 # (batch 25-26: the swapchain within the surface's limits; the start's caps retry, #2348)

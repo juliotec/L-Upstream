@@ -89,6 +89,8 @@ place = { tab = "display", section = "screen" }
 
 [[settings]]
 id = "fullscreen_mode"
+# (16384: LS_ROW_FSE_REFUSED, gpu/vk/vk_main.cpp create_swapchain)
+hintWhen = [{ when = "value != 0 && bit(status.rowBits, 16384)", text = "The graphics driver refused this choice here, so Fullscreen runs without it." }]
 lockedWhen = [{ when = "status.renderer == 1", text = "Direct3D 12 does not have this yet: it works on Vulkan. Your saved choice is kept." }]
 type = "choice"
 options = [

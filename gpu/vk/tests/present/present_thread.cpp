@@ -21,7 +21,7 @@ TEST_CASE("the presenter thread's hand-over, waits, locks and remakes") {
     const std::string image = src_block(replay, "void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int crop[4], VkImageView view,\n                              bool source_srgb, bool allow_scale, OutputTrialSource trial, VkFormat framegen_format) {");
     HAS(image, "present_copy_done = probe.copy_fence = f.done;\n    present_out(index, qk, trial, preview_path);\n"
                "    present_copy_done = probe.copy_fence = VK_NULL_HANDLE;");
-    for (const char* site : {"reflex_swapchain_stale() || hdr_changed || vsync_changed) {", "if (res == VK_ERROR_OUT_OF_DATE_KHR) {",
+    for (const char* site : {"reflex_swapchain_stale() || hdr_changed || vsync_changed || fullscreen_changed) {", "if (res == VK_ERROR_OUT_OF_DATE_KHR) {",
                              "if (presenter_surface_lost.exchange(false", "    if (res == VK_ERROR_SURFACE_LOST_KHR) {"}) {
         CAPTURE(site);
         const std::string at = image.substr(src_at(image, site));

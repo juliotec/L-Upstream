@@ -315,6 +315,7 @@
   "The graphics driver chooses, as before. AMD's can take the screen for itself while the game is in front.": "Le pilote graphique choisit, comme avant. Celui d'AMD peut prendre l'écran pour lui tant que le jeu est au premier plan.",
   "Always through the desktop: streaming and screen capture stay smooth.": "Toujours via le bureau : le streaming et la capture d'écran restent fluides.",
   "The game takes the screen for itself while fullscreen and in front.": "Le jeu prend l'écran pour lui en plein écran et au premier plan.",
+  "The graphics driver refused this choice here, so Fullscreen runs without it.": "Le pilote graphique a refusé ce choix ici : le plein écran fonctionne donc sans lui.",
   "GPU device": "Carte graphique",
   "Game frame rate cap": "Limite d'images du jeu",
   "Game language": "Langue du jeu",

@@ -10165,12 +10165,14 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     // spare images takes one set's images, create_swapchain. The multiplier as it runs, framegen_now: DLSS FG's top with a
     // saved value past it)
     const int framegen = framegen_now();
-    // (and the Fullscreen mode row; with Exclusive, the window coming fullscreen and in front, Alt+Tab back included: the
-    // chain made again takes exclusive mode, which is asked only then. Once each change, never again while nothing changes)
     const int vsync_now = vsync_row() * 16 + swapchain_framegen() * 2 + (swapchain_dlssg() ? 1 : 0) +
-                          (framegen > 4 ? framegen * 256 : 0) + fullscreen_mode_key() * 65536;
+                          (framegen > 4 ? framegen * 256 : 0);
     const bool vsync_changed = vsync_was >= 0 && vsync_was != vsync_now;
     if (vsync_was < 0) vsync_was = vsync_now;
+    // (the Fullscreen mode row; with Exclusive, the window coming fullscreen and in front, Alt+Tab back included: the chain
+    // made again takes exclusive mode, which is asked only then. Against what the chain itself was made for, whoever made it:
+    // once each change, the one between the start's chain and the first present included, never while nothing changes)
+    const bool fullscreen_changed = dev.swap_fullscreen_key.load(std::memory_order_relaxed) != fullscreen_mode_key();
     if (presenter_surface_lost.exchange(false, std::memory_order_acquire)) {   // (the presenter's present found the surface lost)
         output_preview_path.store(false, std::memory_order_release);
         present_thread_drain();   // (before the queue's lock: the presenter takes it)
@@ -10179,7 +10181,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
         return;
     }
     const uint64_t want = dev.swap_resize.exchange(0, std::memory_order_acquire);
-    if (want || !dev.swapchain || reflex_swapchain_stale() || hdr_changed || vsync_changed) {   // (resized, gone, Reflex, HDR or V-Sync changed)
+    if (want || !dev.swapchain || reflex_swapchain_stale() || hdr_changed || vsync_changed || fullscreen_changed) {   // (resized, gone, Reflex, HDR, V-Sync or Fullscreen mode changed)
         present_thread_drain();   // (before the queue's lock: the presenter takes it)
         std::lock_guard qk(dev.present_mu);
         const uint32_t width = want ? (uint32_t)(want >> 32) : dev.swap_extent.width;

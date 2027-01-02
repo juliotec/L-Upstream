@@ -8,7 +8,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_CAPS_LAYOUT 32u   /* moves on with any change below: a mirror of another is refused */
+#define LS_CAPS_LAYOUT 33u   /* moves on with any change below: a mirror of another is refused */
 
 /* (each a bit of LsCapabilities.has, in api::settings::decl::CAPABILITIES' order) */
 enum {
@@ -269,7 +269,8 @@ enum {
     LS_ROW_GAME_UPSCALE_FALLBACK = 1u << 10, /* Game's own upscaler runs fallback upscaling on this GPU (vk_shader.cpp, vk_draw.cpp) */
     LS_ROW_GAME_UPSCALE_SOFTWARE = 1u << 11, /* Game's own upscaler runs software matrix multiplies on this GPU (vk_coopmat.cpp, vk_shader.cpp) */
     LS_ROW_VRS_ATTACH_ACTIVE = 1u << 12,     /* adaptive or foveated attachment VRS is active now */
-    LS_ROW_VRS_BOOTED = 1u << 13             /* device booted with attachment VRS enabled (live switching ready) */
+    LS_ROW_VRS_BOOTED = 1u << 13,            /* device booted with attachment VRS enabled (live switching ready) */
+    LS_ROW_FSE_REFUSED = 1u << 14            /* the driver refused the Fullscreen mode chosen: fullscreen runs without it (vk_main.cpp) */
 };
 
 /* (LsRendererAction.kind) what the game asks the renderer to do: typed, never a key with a prefix */

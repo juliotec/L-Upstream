@@ -13,3 +13,8 @@ why = "the SDL host fills the window's desktop_size"
 file = "host/rx_backend.c"
 has = [".game_settings = game_settings,", ".game_settings_at_start = game_settings_at_start,"]
 why = "vk_host gives the renderer the game's settings (version 89): without them load_global and create_device read every setting as 0"
+
+[[rule]]
+file = "gpu/vk/settings/caps.cpp"
+has = ["(dev.fse_refused.mode.load(std::memory_order_relaxed) ? LS_ROW_FSE_REFUSED : 0u)"]
+why = "the Fullscreen mode row says when the driver refused the choice"

@@ -311,6 +311,7 @@
   "The graphics driver chooses, as before. AMD's can take the screen for itself while the game is in front.": "Het grafische stuurprogramma kiest, zoals voorheen. Dat van AMD kan het scherm overnemen zolang het spel op de voorgrond staat.",
   "Always through the desktop: streaming and screen capture stay smooth.": "Altijd via het bureaublad: streaming en schermopname blijven vloeiend.",
   "The game takes the screen for itself while fullscreen and in front.": "Het spel neemt het scherm over zolang het volledig scherm is en op de voorgrond staat.",
+  "The graphics driver refused this choice here, so Fullscreen runs without it.": "Het grafische stuurprogramma weigerde deze keuze hier, dus volledig scherm werkt zonder.",
   "GPU device": "Videokaart",
   "Game frame rate cap": "Framelimiet spel",
   "Game language": "Speltaal",

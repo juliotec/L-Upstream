@@ -9,13 +9,14 @@
 using VkSemaphore=uint64_t; using VkImage=uint64_t; using VkSwapchainKHR=uint64_t; using VkResult=int;
 constexpr uint64_t VK_NULL_HANDLE=0;
 constexpr int VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO=1, VK_SUCCESS=0, VK_TRUE=1;
-constexpr VkResult VK_ERROR_SURFACE_LOST_KHR = -1000000000;
+constexpr VkResult VK_ERROR_SURFACE_LOST_KHR = -1000000000, VK_ERROR_INITIALIZATION_FAILED = -3;
 constexpr int VK_PRESENT_MODE_MAILBOX_KHR=1, VK_PRESENT_MODE_IMMEDIATE_KHR=2;
 struct VkSemaphoreCreateInfo { int type; };
 struct Extent { uint32_t width,height; };
 struct Device { int device=1;uint64_t swapchain=0;int swap_format=0;Extent swap_extent{};bool swap_mutable=false;std::atomic<uint32_t> swap_spare{0};std::atomic<uint32_t> swap_slots{3};
   std::vector<VkImage> swap_images;std::vector<VkSemaphore> swap_rendered;
   struct { uint32_t vendorID=0; } props;
+  std::atomic<int> swap_fullscreen_key{0};struct { std::atomic<int> mode{0};void* monitor=nullptr;Extent extent{}; } fse_refused;
   std::atomic<uint64_t> swap_resize{0};std::mutex present_mu;uint64_t swapchain_generation=0;
   std::atomic<bool> closing{false};   // (vk_internal.h: the close retired the chain; present_image must not make another)
   int instance=1;uint64_t surface=1;bool present_queue_supported=true; } dev;
@@ -50,17 +51,15 @@ void fg_latency_swapchain_gone() {}   // (RX_VK_FG_LATENCY_LOG unset: no waits f
 std::atomic<bool> presenter_surface_lost{false};   // (and nothing found lost by it)
 std::atomic<bool> output_preview_path{false};
 // (#3247's Fullscreen mode row, vk_main.cpp: at Auto, and a driver without VK_EXT_full_screen_exclusive: the chain is made
-// as before, and the row's part of present_image's key never remakes it)
-struct { int fullscreen_mode=0; } settings_snapshot;
-const auto& settings_now() {return settings_snapshot;}
+// as before, and the row never remakes it; fullscreen_exclusive checks the row itself)
 int fullscreen_mode_key() {return 0;}
+const char* fullscreen_mode_text(int) {return "Auto";}
 #ifdef _WIN32
 using HWND=void*; using HMONITOR=void*;
 constexpr int MONITOR_DEFAULTTONEAREST=2;
 HMONITOR MonitorFromWindow(HWND,int) {return nullptr;}
 HWND app_window() {return nullptr;}
 bool fse_device=false;
-bool fse_window_front() {return false;}
 constexpr int VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT=1000255000,
   VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_WIN32_INFO_EXT=1000255001,
   VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT=2, VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT=3;

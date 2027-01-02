@@ -16,12 +16,24 @@ stutters only while the game is focused. The Display tab's **Fullscreen mode** r
 |---|---|---|
 | Auto (default) | no `VkSurfaceFullScreenExclusiveInfoEXT` | The driver's choice, as before |
 | Borderless | `VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT` | Always composed by the desktop |
-| Exclusive | `VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT`, acquired while the window is fullscreen and in front | The game holds the screen; Alt+Tab loses it (`VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT`, handled as out of date: the chain is made again), and it is taken again when the window is back in front |
+| Exclusive | While the window is fullscreen and in front: `VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT`, then acquired. Otherwise as Auto | The game holds the screen; Alt+Tab loses it (`VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT`, handled as out of date: the chain is made again), and it is taken again when the window is back in front |
 
 The chain is made again when the row changes, and with Exclusive each time the window becomes, or stops being,
-fullscreen and in front (`fullscreen_mode_key`, part of `present_image`'s key: read from Windows itself, GetForegroundWindow
-and the window's style, so no state is shared between threads). Exclusive mode is asked only then, since Windows refuses
-it to a window behind another; nothing is asked again while nothing changes. A driver without the extension (or without `VK_KHR_get_surface_capabilities2` on the
+fullscreen and in front (`fullscreen_mode_key`: read from Windows itself, GetForegroundWindow and the window's style, so no
+state is shared between threads; `present_image` compares it with the key the chain was made for, `dev.swap_fullscreen_key`).
+Exclusive mode is asked only then, since Windows refuses it to a window behind another, and a driver may refuse the swapchain
+itself (`VK_ERROR_INITIALIZATION_FAILED`) for a window that is not the screen's size; nothing is asked again while nothing
+changes.
+
+**Leaving Exclusive** (Alt+Tab, a window, another choice), or making the chain again in it, drops the old chain before the
+new one is made. Passed on as `oldSwapchain`, it would hand its exclusive access to the new chain, whatever that one asks for.
+
+**A driver that refuses the swapchain** with the row's info gets the same one without it, so a saved choice never keeps the
+game from starting. The choice stays saved; the log and the row say that fullscreen runs without it (`LS_ROW_FSE_REFUSED`).
+The refusal is kept for the run with its screen and size (`dev.fse_refused`), so each remake there doesn't fail first; another
+screen, another size or another choice asks again. Other errors say nothing of the row and are not tried again.
+
+A driver without the extension (or without `VK_KHR_get_surface_capabilities2` on the
 instance) keeps Auto's behaviour and says so once in the log. Linux has no such mode: the row changes nothing there.
 
 ## Behaviour

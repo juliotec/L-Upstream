@@ -376,6 +376,70 @@ source = "gpu/vk/vk_main.cpp"
 between = ["    ci.clipped = VK_TRUE;", "    logf(\"vk: swapchain"]
 end_first = true
 
+# (fullscreen_exclusive: the Fullscreen mode row's key and the swapchain's making, Windows' side and Linux's by the check's own _WIN32)
+[fse_key]
+source = "gpu/vk/vk_main.cpp"
+between = ["int fullscreen_mode_key() {", "std::vector<gpu_choice::Card> gpu_device_cards;"]
+
+[fse_reflex_info]
+source = "gpu/vk/vk_reflex.cpp"
+block = "void reflex_swapchain_info(VkSwapchainCreateInfoKHR& ci) {"
+
+[fse_tail]
+source = "gpu/vk/vk_main.cpp"
+between = ["    ci.clipped = VK_TRUE;", "    logf(\"vk: swapchain"]
+end_first = true
+
+[[fse_tail.mutant]]
+name = "Exclusive asked of the driver in a window too, as before (issue 4965)"
+replace = [["(fse_key == 1 || fse_key == 5)", "fse_mode"]]
+
+[[fse_tail.mutant]]
+name = "a chain that holds the screen is handed on, and the next one holds it too"
+replace = [["dev.props.vendorID == 0x10de || dev.swap_fullscreen_key == 5", "dev.props.vendorID == 0x10de"]]
+
+[[fse_tail.mutant]]
+name = "a refusal stands for every width"
+replace = [[" && no.extent.width == width", ""]]
+
+[[fse_tail.mutant]]
+name = "a driver without the extension is asked all the same"
+replace = [["if (fse_device && (fse_key", "if ((fse_key"]]
+
+[[fse_tail.mutant]]
+name = "a refused create is not made again without the row's info"
+replace = [["if (fse_asked && result == VK_ERROR_INITIALIZATION_FAILED) {", "if (false) {"]]
+
+[[fse_tail.mutant]]
+name = "the second try is given the old swapchain the first one retired"
+replace = [["        ci.oldSwapchain = VK_NULL_HANDLE;   // (retired above)\n", ""]]
+
+[[fse_tail.mutant]]
+name = "any error is taken for a refusal of the row's choice"
+replace = [["fse_asked && result == VK_ERROR_INITIALIZATION_FAILED", "fse_asked && result != VK_SUCCESS"]]
+
+[[fse_tail.mutant]]
+name = "a refusal is not remembered: asked again at every remake"
+replace = [["            dev.fse_refused.mode = fse_mode;\n", ""]]
+
+[[fse_tail.mutant]]
+name = "a refusal stands for every screen and size"
+replace = [["no.mode && no.monitor == (void*)fse_win.hmonitor && no.extent.width == width && no.extent.height == height", "no.mode"]]
+
+[[fse_tail.mutant]]
+name = "still said to be refused once it is taken"
+replace = [["        dev.fse_refused.mode = 0;   // (taken on this screen, at this size)\n", ""]]
+
+[[fse_tail.mutant]]
+name = "the chain does not say what window it was made for: made again at every present"
+replace = [["    dev.swap_fullscreen_key = fse_key;\n", ""]]
+
+# (Linux's side of fse_tail, a cut of its own: fse_tail's mutants break Windows' side alone)
+[fse_tail_linux]
+source = "gpu/vk/vk_main.cpp"
+between = ["    ci.clipped = VK_TRUE;", "    logf(\"vk: swapchain"]
+end_first = true
+
 [sem_close]
 source = "gpu/vk/vk_main.cpp"
 between = ["    dev.closing.store(true, std::memory_order_release);", "\n}"]

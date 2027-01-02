@@ -203,6 +203,11 @@ struct Device {
     std::atomic<uint32_t> swap_slots{3};
     std::vector<VkImageView> swap_views;   // (longshot) a view of each, for the painter's overlays (VK_NULL_HANDLE: none)
     VkFormat swap_view_format = VK_FORMAT_UNDEFINED;   // (their format: the UNORM one of an sRGB swapchain when it can be)
+    // (Fullscreen mode row) what the chain was made for (fullscreen_mode_key): present_image makes it again when it changes
+    std::atomic<int> swap_fullscreen_key{0};
+    // (Windows) the row's choice the driver refused (mode, 0 none: the menu's hint reads it on its own thread), and the screen
+    // and size it was refused at (create_swapchain's alone): not asked again there, or each remake would fail once more
+    struct { std::atomic<int> mode{0}; void* monitor = nullptr; VkExtent2D extent{}; } fse_refused;
     bool swap_mutable = false;   // (VK_KHR_swapchain_mutable_format: an sRGB swapchain's images viewed as UNORM)
     std::vector<VkSemaphore> swap_rendered;   // present waits belong to acquired images, not frame slots
     QueueMutex present_mu;   // (the swapchain: presents and resizes; the replay's queue's submits)

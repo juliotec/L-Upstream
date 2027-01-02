@@ -335,6 +335,23 @@ fn hdr_says_why_the_picture_stays_sdr() {
 }
 
 #[test]
+fn fullscreen_mode_says_when_the_driver_refused_the_choice() {
+    let d = declared();
+    let mut a = At::new();
+    for value in 0..3 {
+        assert_eq!(a.hint(&d, "fullscreen_mode", value), None, "the choice's own: {value}");
+    }
+    a.s.row_bits = host_sys::settings_link::ROW_FSE_REFUSED;
+    assert_eq!(a.hint(&d, "fullscreen_mode", 0), None, "Auto asks nothing of the driver");
+    for value in [1, 2] {
+        assert_eq!(
+            a.hint(&d, "fullscreen_mode", value),
+            Some(t("The graphics driver refused this choice here, so Fullscreen runs without it."))
+        );
+    }
+}
+
+#[test]
 fn framegen_auto_names_its_maker_and_by_says_why_dlss_fg_cannot_run_or_is_paused() {
     let d = declared();
     let mut a = At::new();

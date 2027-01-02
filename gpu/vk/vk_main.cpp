@@ -182,7 +182,8 @@ static bool addr_report_instance = false;   // (RX_VK_LOG_ADDR, and VK_EXT_debug
 static bool fse_instance = false, fse_device = false;
 HWND app_window();
 /// Whether the game's window is fullscreen and in front now, from Windows itself (any thread: no shared state is read).
-/// Exclusive mode is asked only then: Windows refuses it to a window behind another
+/// Exclusive mode is asked only then: Windows refuses it to a window behind another, and a driver may refuse the swapchain
+/// of a window that is not the screen's size (Intel's does: the game did not start, issue 4965)
 static bool fse_window_front() {
     const HWND w = app_window();
     if (!w || GetForegroundWindow() != w || IsIconic(w)) return false;
@@ -196,6 +197,10 @@ int fullscreen_mode_key() {
 #else
     return 0;   // (no such mode elsewhere: the row changes nothing, and never remakes the chain)
 #endif
+}
+/// The row's choice as a fullscreen_mode_key has it, for the log
+static const char* fullscreen_mode_text(int key) {
+    return key == 1 ? "Borderless" : key == 4 ? "Exclusive, not in front in fullscreen" : key == 5 ? "Exclusive" : "Auto";
 }
 std::vector<gpu_choice::Card> gpu_device_cards;
 const LsVkHost* host;
@@ -2067,7 +2072,9 @@ bool create_swapchain(uint32_t width, uint32_t height) {
 #ifdef _WIN32
     // Streamline can release the old swapchain's images inside its create hook.
     // Retire explicitly on NVIDIA so the game and overlay release their views first.
-    if (dev.props.vendorID == 0x10de) retire_swapchain();
+    // So is a chain made in Exclusive, on any driver: a new chain is given the exclusive access of its oldSwapchain whatever
+    // it asks for itself, so Exclusive could stay on behind other windows, or be taken twice
+    if (dev.props.vendorID == 0x10de || dev.swap_fullscreen_key == 5) retire_swapchain();
 #endif
     ci.oldSwapchain = dev.swapchain;
     // (longshot) an sRGB swapchain (some drivers list no UNORM format) made mutable when the driver can: the overlays draw
@@ -2082,29 +2089,57 @@ bool create_swapchain(uint32_t width, uint32_t height) {
         format_list.pNext = ci.pNext;
         ci.pNext = &format_list;
     }
+    reflex_swapchain_info(ci);   // (NVIDIA Reflex: latency mode on)
+    // (read once: what is asked, what is taken below and what present_image compares are the same look at the window)
+    const int fse_key = fullscreen_mode_key();
 #ifdef _WIN32
-    // (Fullscreen mode row: 0 Auto, the driver's choice as before; 1 Borderless; 2 Exclusive, taken below while fullscreen)
-    const int fse_mode = settings_now().fullscreen_mode;
+    // (Fullscreen mode row: 0 Auto, the driver's choice as before; 1 Borderless; 2 Exclusive, asked only while fullscreen and
+    // in front, key 5, and taken below. Linked last, so that a refused create is made again with what was linked before it)
+    const int fse_mode = fse_key == 1 ? 1 : fse_key >= 4 ? 2 : 0;
     VkSurfaceFullScreenExclusiveInfoEXT fse{VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT};
     VkSurfaceFullScreenExclusiveWin32InfoEXT fse_win{VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_WIN32_INFO_EXT};
-    if (fse_device && (fse_mode == 1 || fse_mode == 2) && app_window()) {
-        fse.fullScreenExclusive = fse_mode == 1 ? VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT : VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT;
+    if (dev.fse_refused.mode != fse_mode) dev.fse_refused.mode = 0;   // (another choice since: asked again when it comes back)
+    bool fse_asked = false;
+    if (fse_device && (fse_key == 1 || fse_key == 5) && app_window()) {
         fse_win.hmonitor = MonitorFromWindow(app_window(), MONITOR_DEFAULTTONEAREST);
+        const auto& no = dev.fse_refused;
+        fse_asked = !(no.mode && no.monitor == (void*)fse_win.hmonitor && no.extent.width == width && no.extent.height == height);
+    }
+    if (fse_asked) {
+        fse.fullScreenExclusive = fse_mode == 1 ? VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT : VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT;
         fse.pNext = &fse_win;
         fse_win.pNext = (void*)ci.pNext;
         ci.pNext = &fse;
     }
 #endif
-    reflex_swapchain_info(ci);   // (NVIDIA Reflex: latency mode on)
     VkSwapchainKHR sc;
     if (dev.swapchain) fg_latency_swapchain_gone();   // (oldSwapchain: RX_VK_FG_LATENCY_LOG's waits on it end first)
     result = vkCreateSwapchainKHR(dev.device, &ci, nullptr, &sc);
     // Passing oldSwapchain retires it even when creation fails. Nothing may acquire from it again.
     retire_swapchain();
+#ifdef _WIN32
+    // (the spec's answer where exclusive access cannot be had for this window: made without it, the row's choice kept. Any
+    // other error says nothing of the row)
+    if (fse_asked && result == VK_ERROR_INITIALIZATION_FAILED) {
+        fse_asked = false;
+        ci.pNext = fse_win.pNext;
+        ci.oldSwapchain = VK_NULL_HANDLE;   // (retired above)
+        result = vkCreateSwapchainKHR(dev.device, &ci, nullptr, &sc);
+        if (result == VK_SUCCESS) {
+            dev.fse_refused.monitor = (void*)fse_win.hmonitor;
+            dev.fse_refused.extent = {width, height};
+            dev.fse_refused.mode = fse_mode;
+            logf("vk: the driver refused Fullscreen mode %s at %ux%u: the swapchain is made without it", fullscreen_mode_text(fse_key),
+                 width, height);
+        }
+    } else if (fse_asked && result == VK_SUCCESS) {
+        dev.fse_refused.mode = 0;   // (taken on this screen, at this size)
+    }
+#endif
     if (invalidate_lost_surface(result)) return false;
     if (result != VK_SUCCESS) {
-        logf("vk: vkCreateSwapchainKHR failed (VkResult %d, extent %ux%u, format %d, usage %#x, mode %d, images %u)",
-             (int)result, width, height, (int)fmt.format, ci.imageUsage, (int)mode, ci.minImageCount);
+        logf("vk: vkCreateSwapchainKHR failed (VkResult %d, extent %ux%u, format %d, usage %#x, mode %d, images %u, Fullscreen mode %s)",
+             (int)result, width, height, (int)fmt.format, ci.imageUsage, (int)mode, ci.minImageCount, fullscreen_mode_text(fse_key));
         return false;
     }
     if (vkGetSwapchainImagesKHR(dev.device, sc, &n, nullptr) != VK_SUCCESS || !n) {
@@ -2128,6 +2163,7 @@ bool create_swapchain(uint32_t width, uint32_t height) {
         }
     }
     dev.swapchain = sc;
+    dev.swap_fullscreen_key = fse_key;
     dev.swap_rendered = std::move(rendered);
     dev.swap_format = fmt.format;
     dev.swap_extent = {width, height};
@@ -2135,7 +2171,7 @@ bool create_swapchain(uint32_t width, uint32_t height) {
     dev.swap_spare = n > caps.minImageCount ? n - caps.minImageCount : 0;
     dev.swap_slots = slots_made;
 #ifdef _WIN32
-    if (fse_device && fse_mode == 2 && fse_window_front()) {
+    if (fse_asked && fse_mode == 2) {
         static const auto acquire_fse =
             (PFN_vkAcquireFullScreenExclusiveModeEXT)vkGetDeviceProcAddr(dev.device, "vkAcquireFullScreenExclusiveModeEXT");
         const VkResult r = acquire_fse ? acquire_fse(dev.device, sc) : VK_ERROR_EXTENSION_NOT_PRESENT;

@@ -9,7 +9,7 @@
 use crate::settings_abi::LsSettings;
 
 /// `LS_CAPS_LAYOUT`: moves on with any change of [`LsCapabilities`] or [`LsRendererStatus`].
-pub const CAPS_LAYOUT: u32 = 32;
+pub const CAPS_LAYOUT: u32 = 33;
 /// `LS_CAPS_SIZES`: the output sizes, at most.
 pub const CAPS_SIZES: usize = 64;
 /// `LS_CAPS_NAMES`: the monitors and the GPUs, at most.
@@ -144,6 +144,8 @@ pub const ROW_GAME_UPSCALE_SOFTWARE: u32 = 1 << 11;
 pub const ROW_VRS_ATTACH_ACTIVE: u32 = 1 << 12;
 /// Device booted with attachment VRS enabled, so VRS modes switch live (`vk_main.cpp`, `settings/caps.cpp`).
 pub const ROW_VRS_BOOTED: u32 = 1 << 13;
+/// The driver refused the Fullscreen mode chosen: fullscreen runs without it (`vk_main.cpp` `create_swapchain`).
+pub const ROW_FSE_REFUSED: u32 = 1 << 14;
 
 /// `LsCapabilities` (`game/settings_caps.h`): what this PC can run.
 #[repr(C)]
@@ -1506,6 +1508,7 @@ mod tests {
             ("LS_ROW_GAME_UPSCALE_SOFTWARE", ROW_GAME_UPSCALE_SOFTWARE),
             ("LS_ROW_VRS_ATTACH_ACTIVE", ROW_VRS_ATTACH_ACTIVE),
             ("LS_ROW_VRS_BOOTED", ROW_VRS_BOOTED),
+            ("LS_ROW_FSE_REFUSED", ROW_FSE_REFUSED),
         ] {
             assert!(CAPS_H.contains(&format!("{name} = 1u << {}", bit.trailing_zeros())), "{name}: the header's bit");
         }

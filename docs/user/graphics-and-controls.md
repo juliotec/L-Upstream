@@ -74,7 +74,7 @@ preset.
 |---|---|---|---|
 | Display | Fullscreen | Off, On (the same as <kbd>F11</kbd>) | Off |
 | | Fullscreen monitor | Auto (current monitor), or a named connected screen. While windowed, chooses the next fullscreen destination; while fullscreen, moves the game. An unavailable choice is retained with a temporary fallback. | Auto (current monitor) |
-| | Fullscreen mode | Auto (the graphics driver chooses, as before), Borderless (always drawn through the desktop: smooth streaming with Sunshine and capture with OBS), Exclusive (the game takes the screen while fullscreen and in front). Windows only; changes at once. | Auto |
+| | Fullscreen mode | Auto (the graphics driver chooses, as before), Borderless (always drawn through the desktop: smooth streaming with Sunshine and capture with OBS), Exclusive (the game takes the screen while fullscreen and in front; where the graphics driver refuses that, fullscreen runs without it and the row says so). Windows only; changes at once. | Auto |
 | | V-Sync | Auto, On, Off | Auto |
 | | HDR | Off, Auto (the game's own where it has one, else Expanded), Native (the game's), Expanded | Off |
 | | Customize HDR | Opens the Customize HDR page: HDR paper white, HDR peak brightness, HDR contrast, HDR tone mapper and HDR overlay brightness (shown while HDR is on) | — |
